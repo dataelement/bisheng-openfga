@@ -4,6 +4,8 @@ go 1.25.0
 
 toolchain go1.26.2
 
+replace opencsg.com/csghub-server/third_party/xugudb/go-driver-xugudbsql => ./third_party/xugudb/go-driver-xugudbsql
+
 require (
 	github.com/IBM/pgxpoolprometheus v1.1.2
 	github.com/Masterminds/squirrel v1.5.4
@@ -57,6 +59,7 @@ require (
 	google.golang.org/grpc v1.80.0
 	google.golang.org/protobuf v1.36.11
 	modernc.org/sqlite v1.49.1
+	opencsg.com/csghub-server/third_party/xugudb/go-driver-xugudbsql v0.0.0
 	sigs.k8s.io/controller-runtime v0.23.3
 	sigs.k8s.io/yaml v1.6.0
 )

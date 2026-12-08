@@ -1,0 +1,41 @@
+# Build with: docker buildx build -f Dockerfile.xugu --platform linux/arm64 .
+# The pinned multi-arch index supplies the native CGO toolchain and matching glibc.
+ARG GO_IMAGE=golang
+FROM ${GO_IMAGE}:1.26@sha256:dd1390438221f8eeb6ac8d2c298a22a55a7212a09d2e66bee100f6103e036d62 AS builder
+ARG TARGETARCH
+ARG SOURCE_DATE_EPOCH=0
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOTOOLCHAIN=local CGO_ENABLED=1
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY third_party/xugudb/go-driver-xugudbsql/go.mod third_party/xugudb/go-driver-xugudbsql/go.mod
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+# Mount source rather than copying developer worktrees or configuration into image layers.
+RUN --mount=type=bind,target=/src \
+    --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    set -eu; \
+    case "$TARGETARCH" in \
+      amd64) libsha=31a9a2575f003c3ecc032e26d46e5088dc6977a6ebe444e3862280614439a623 ;; \
+      arm64) libsha=80a0a58bb6fef2589c679ddde318a95af0f3fa74d6a1b0d18803d15a093970cf ;; \
+      *) echo 'supported Xugu architectures: amd64 and arm64' >&2; exit 1 ;; \
+    esac; \
+    printf '%s  %s\n' "$libsha" "third_party/xugudb/lib/linux-$TARGETARCH/libxugusql.so" \
+      671bfba1da6b64bf71f3702e28830114f521b3f640ad918e47c6f4db3cd835e3 third_party/xugudb/include/xugusql.h | sha256sum -c -; \
+    mkdir -p /rootfs/usr/lib64 /rootfs/tmp; chmod 1777 /rootfs/tmp; \
+    cp "third_party/xugudb/lib/linux-$TARGETARCH/libxugusql.so" /rootfs/usr/lib64/; \
+    go build -mod=readonly -trimpath -buildvcs=false -tags=xugu -o /rootfs/openfga ./cmd/openfga; \
+    LD_LIBRARY_PATH=/rootfs/usr/lib64 ldd /rootfs/openfga > /tmp/dependencies; \
+    if grep -q 'not found' /tmp/dependencies; then cat /tmp/dependencies >&2; exit 1; fi; \
+    awk '$2 == "=>" && $3 ~ /^\// && $1 != "libxugusql.so" {print $3} $1 ~ /^\// {print $1}' /tmp/dependencies | \
+      xargs -r cp -L --parents -t /rootfs; \
+    cp -L --parents /etc/ssl/certs/ca-certificates.crt /rootfs; \
+    cp -a --parents /usr/share/zoneinfo /rootfs; \
+    chroot /rootfs /openfga version
+
+FROM scratch
+COPY --from=builder /rootfs/ /
+USER 65532:65532
+EXPOSE 8080 8081 3000
+ENTRYPOINT ["/openfga"]

@@ -8,6 +8,7 @@ const (
 	PostgresMigrationDir = "migrations/postgres"
 	SqliteMigrationDir   = "migrations/sqlite"
 	DMMigrationDir       = "migrations/dm"
+	XuguBaseline         = "migrations/xugu/005_baseline.sql"
 )
 
 // EmbedMigrations within the openfga binary.

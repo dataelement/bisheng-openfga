@@ -101,6 +101,25 @@ test: generate-mocks ## Run all tests. To run a specific test, pass the FILTER v
 	@cat coverageunit.tmp.out | grep -v "mock" > coverageunit.out
 	@rm coverageunit.tmp.out
 
+.PHONY: test-xugu-smoke test-xugu-integration test-xugu-handshake test-xugu-migration
+test-xugu-smoke: ## Run one opt-in store lifecycle and independent model validation against a migrated Xugu test schema
+	@test "$${XUGU_SMOKE:-}" = 1 && test -n "$${XUGU_TEST_DSN:-}" || { echo 'Set XUGU_SMOKE=1 and inject XUGU_TEST_DSN for an authorized migrated test schema.' >&2; exit 1; }
+	@test "$$(go env GOOS)" = linux && test "$$(go env CGO_ENABLED)" = 1 || { echo 'Linux and CGO are required.' >&2; exit 1; }
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -f "$$tmp/openfga"; rmdir "$$tmp"' EXIT; \
+		go build -mod=readonly -tags=xugu -o "$$tmp/openfga" ./cmd/openfga; \
+		XUGU_TEST_CLI="$$tmp/openfga" go test -mod=readonly -tags="xugu xugu_integration" -count=1 -timeout=75s -run '^TestXuguStoreSmoke$$' -v ./tests/xuguintegration
+
+test-xugu-handshake: ## Verify the migration connection timeout using loopback only (no database credentials)
+	@go test -tags="xugu xugu_integration" -count=1 -timeout=20s -run '^TestXuguHandshakeTimeout$$' ./tests/xuguintegration
+
+test-xugu-integration: ## Run four live suites on a dedicated, pre-migrated disposable Xugu fixture
+	@bash -o pipefail -c 'go test -json -tags="xugu xugu_integration" -count=1 -timeout=45m -run "^TestXuguIntegration$$" ./tests/xuguintegration | python3 tests/xuguintegration/verify_events.py'
+
+test-xugu-migration: ## Run TC-XG-004 concurrent initialization on a dedicated EMPTY Xugu schema (creates and drops DDL)
+	@test "$${XUGU_MIGRATION_CONCURRENCY:-}" = 1 && test -n "$${XUGU_TEST_DSN:-}" || { echo 'Set XUGU_MIGRATION_CONCURRENCY=1, XUGU_TEST_DISPOSABLE=1 and inject XUGU_TEST_DSN for an empty, disposable Xugu schema.' >&2; exit 1; }
+	@test "$$(go env GOOS)" = linux && test "$$(go env CGO_ENABLED)" = 1 || { echo 'Linux and CGO are required.' >&2; exit 1; }
+	@go test -mod=readonly -tags="xugu xugu_integration" -count=1 -timeout=5m -run '^TestXuguConcurrentInitialization$$' -v ./pkg/storage/migrate
+
 # Split test targets use per-package coverage (no -coverpkg=./...) for faster compilation.
 # Use `make test` for cross-package coverage metrics.
 test-unit: generate-mocks ## Run unit tests (fast packages only)

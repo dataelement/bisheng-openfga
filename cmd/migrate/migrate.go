@@ -20,6 +20,7 @@ const (
 	datastorePasswordFlag = "datastore-password"
 	versionFlag           = "version"
 	timeoutFlag           = "timeout"
+	xuguLockWaitFlag      = "xugu-lock-wait"
 	verboseMigrationFlag  = "verbose"
 	logFormatFlag         = "log-format"
 	logLevelFlag          = "log-level"
@@ -44,6 +45,7 @@ func NewMigrateCommand() *cobra.Command {
 	flags.String(datastorePasswordFlag, "", "(optional) overwrite the password in the connection string")
 	flags.Uint(versionFlag, 0, "the version to migrate to (if omitted the latest schema will be used)")
 	flags.Duration(timeoutFlag, 1*time.Minute, "a timeout for the time it takes the migrate process to connect to the database")
+	flags.Duration(xuguLockWaitFlag, migrate.DefaultXuguLockWait, "(xugu only) how long to wait for another deployment task that owns baseline initialization before failing")
 	flags.Bool(verboseMigrationFlag, false, "enable verbose migration logs (default false)")
 	flags.String(logFormatFlag, defaultConfig.Log.Format, "the log format to output logs in")
 	flags.String(logLevelFlag, defaultConfig.Log.Level, "the log level to use")
@@ -61,6 +63,7 @@ func runMigration(_ *cobra.Command, _ []string) error {
 	uri := viper.GetString(datastoreURIFlag)
 	targetVersion := viper.GetUint(versionFlag)
 	timeout := viper.GetDuration(timeoutFlag)
+	xuguLockWait := viper.GetDuration(xuguLockWaitFlag)
 	verbose := viper.GetBool(verboseMigrationFlag)
 	username := viper.GetString(datastoreUsernameFlag)
 	password := viper.GetString(datastorePasswordFlag)
@@ -75,6 +78,7 @@ func runMigration(_ *cobra.Command, _ []string) error {
 		URI:           uri,
 		TargetVersion: targetVersion,
 		Timeout:       timeout,
+		XuguLockWait:  xuguLockWait,
 		Verbose:       verbose,
 		Username:      username,
 		Password:      password,

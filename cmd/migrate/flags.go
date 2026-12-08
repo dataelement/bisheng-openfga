@@ -28,6 +28,9 @@ func bindRunFlagsFunc(flags *pflag.FlagSet) func(*cobra.Command, []string) {
 		util.MustBindPFlag(timeoutFlag, flags.Lookup(timeoutFlag))
 		util.MustBindEnv(timeoutFlag, "OPENFGA_TIMEOUT")
 
+		util.MustBindPFlag(xuguLockWaitFlag, flags.Lookup(xuguLockWaitFlag))
+		util.MustBindEnv(xuguLockWaitFlag, "OPENFGA_XUGU_LOCK_WAIT")
+
 		util.MustBindPFlag(verboseMigrationFlag, flags.Lookup(verboseMigrationFlag))
 		util.MustBindEnv(verboseMigrationFlag, "OPENFGA_VERBOSE")
 

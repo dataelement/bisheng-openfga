@@ -20,6 +20,7 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/go/pkg/mod \
     --mount=type=bind,source=go.sum,target=go.sum \
     --mount=type=bind,source=go.mod,target=go.mod \
+    --mount=type=bind,source=third_party/xugudb/go-driver-xugudbsql/go.mod,target=third_party/xugudb/go-driver-xugudbsql/go.mod \
     GOPROXY=${GOPROXY} go mod download -x
 
 RUN --mount=type=cache,target=/root/.cache/go-build \

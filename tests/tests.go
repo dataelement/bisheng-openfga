@@ -46,7 +46,20 @@ func StartServer(t testing.TB, cfg *serverconfig.Config) {
 func StartServerWithContext(t testing.TB, cfg *serverconfig.Config, serverCtx *run.ServerContext) {
 	container := storage.RunDatastoreTestContainer(t, cfg.Datastore.Engine)
 	cfg.Datastore.URI = container.GetConnectionURI(true)
+	startConfiguredServer(t, cfg, serverCtx)
+}
 
+// StartServerWithExistingDatastore uses the supplied URI without provisioning,
+// migrating or dropping database objects. For dedicated integration fixtures only.
+func StartServerWithExistingDatastore(t testing.TB, cfg *serverconfig.Config) {
+	t.Helper()
+	if cfg.Datastore.URI == "" {
+		t.Fatal("existing datastore URI is required")
+	}
+	startConfiguredServer(t, cfg, &run.ServerContext{Logger: logger.MustNewLogger(cfg.Log.Format, cfg.Log.Level, cfg.Log.TimestampFormat)})
+}
+
+func startConfiguredServer(t testing.TB, cfg *serverconfig.Config, serverCtx *run.ServerContext) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	httpPort, httpPortReleaser := testutils.TCPRandomPort()

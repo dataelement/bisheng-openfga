@@ -13,5 +13,9 @@ func bindRunFlagsFunc(flags *pflag.FlagSet) func(*cobra.Command, []string) {
 	return func(cmd *cobra.Command, args []string) {
 		util.MustBindPFlag(datastoreEngineFlag, flags.Lookup(datastoreEngineFlag))
 		util.MustBindPFlag(datastoreURIFlag, flags.Lookup(datastoreURIFlag))
+		util.MustBindPFlag("datastore.username", flags.Lookup(datastoreUsernameFlag))
+		util.MustBindPFlag("datastore.password", flags.Lookup(datastorePasswordFlag))
+		util.MustBindEnv("datastore.username", "OPENFGA_DATASTORE_USERNAME")
+		util.MustBindEnv("datastore.password", "OPENFGA_DATASTORE_PASSWORD")
 	}
 }

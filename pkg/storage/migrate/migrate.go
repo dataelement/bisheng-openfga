@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cenkalti/backoff/v4"
 	_ "gitee.com/chunanyong/dm"
+	"github.com/cenkalti/backoff/v4"
 	"github.com/go-sql-driver/mysql"
 	"github.com/pressly/goose/v3"
 	"go.uber.org/zap"
@@ -24,10 +24,14 @@ type MigrationConfig struct {
 	URI           string
 	TargetVersion uint
 	Timeout       time.Duration
-	Verbose       bool
-	Username      string
-	Password      string
-	Logger        logger.Logger
+	// XuguLockWait bounds how long an `xugu` migration waits for another
+	// deployment task that already owns baseline initialization. Other engines
+	// ignore it. Zero reports the contention without waiting.
+	XuguLockWait time.Duration
+	Verbose      bool
+	Username     string
+	Password     string
+	Logger       logger.Logger
 }
 
 // RunMigrations runs the migrations for the given config. This function is exposed to allow embedding openFGA
@@ -40,6 +44,9 @@ type MigrationConfig struct {
 // The function handles migrations for multiple database engines (postgres, mysql, sqlite) and supports
 // both upgrading and downgrading to specific versions.
 func RunMigrations(cfg MigrationConfig) error {
+	if cfg.Engine == "xugu" {
+		return migrateXugu(cfg)
+	}
 	goose.SetLogger(goose.NopLogger())
 	goose.SetVerbose(cfg.Verbose)
 

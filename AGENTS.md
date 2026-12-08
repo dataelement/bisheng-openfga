@@ -11,6 +11,10 @@ OpenFGA is a high-performance ReBAC (Relationship-Based Access Control) authoriz
 2. **Reliability** — the service must be available
 3. **Performance** — lowest possible latency and fewest memory allocations
 
+## Spec-Driven Development
+
+Before starting a change, select the appropriate track in the [SDD guide](docs/SDD-Guide.md). For full SDD, follow its human confirmation points, check the design against the [architecture constitution](docs/constitution.md), and keep new feature records under [features/](features/README.md). SDD complements the TDD and Makefile conventions below.
+
 ## Development Commands
 
 Use `make` targets, which are the source of truth for builds, tests, and linting.

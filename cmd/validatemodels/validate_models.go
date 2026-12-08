@@ -14,12 +14,15 @@ import (
 	"github.com/openfga/openfga/pkg/storage/postgres"
 	"github.com/openfga/openfga/pkg/storage/sqlcommon"
 	"github.com/openfga/openfga/pkg/storage/sqlite"
+	"github.com/openfga/openfga/pkg/storage/xugu"
 	"github.com/openfga/openfga/pkg/typesystem"
 )
 
 const (
-	datastoreEngineFlag = "datastore-engine"
-	datastoreURIFlag    = "datastore-uri"
+	datastoreEngineFlag   = "datastore-engine"
+	datastoreURIFlag      = "datastore-uri"
+	datastoreUsernameFlag = "datastore-username"
+	datastorePasswordFlag = "datastore-password"
 )
 
 func NewValidateCommand() *cobra.Command {
@@ -32,8 +35,10 @@ func NewValidateCommand() *cobra.Command {
 	}
 
 	flags := cmd.Flags()
-	flags.String(datastoreEngineFlag, "", "the datastore engine")
+	flags.String(datastoreEngineFlag, "", "the datastore engine (xugu requires the dedicated Linux CGO build)")
 	flags.String(datastoreURIFlag, "", "the connection uri to the datastore")
+	flags.String(datastoreUsernameFlag, "", "overwrite the username in the connection string")
+	flags.String(datastorePasswordFlag, "", "overwrite the password in the connection string")
 
 	// NOTE: if you add a new flag here, update the function below, too
 
@@ -59,8 +64,13 @@ func runValidate(_ *cobra.Command, _ []string) error {
 		db  storage.OpenFGADatastore
 		err error
 	)
-	cfg := sqlcommon.NewConfig()
+	cfg := sqlcommon.NewConfig(
+		sqlcommon.WithUsername(viper.GetString("datastore.username")),
+		sqlcommon.WithPassword(viper.GetString("datastore.password")),
+	)
 	switch engine {
+	case "xugu":
+		db, err = xugu.New(uri, cfg)
 	case "mysql":
 		db, err = mysql.New(uri, cfg)
 	case "postgres":
@@ -78,6 +88,8 @@ func runValidate(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to open a connection to the datastore: %w", err)
 	}
+
+	defer db.Close()
 
 	validationResults, err := ValidateAllAuthorizationModels(ctx, db)
 	if err != nil {
