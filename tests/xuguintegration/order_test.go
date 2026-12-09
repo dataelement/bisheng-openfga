@@ -1,4 +1,4 @@
-//go:build linux && cgo && xugu && xugu_integration && (amd64 || arm64)
+//go:build xugu_integration
 
 package xuguintegration_test
 

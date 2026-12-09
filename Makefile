@@ -85,7 +85,7 @@ lint: $(GO_BIN)/golangci-lint ## Lint Go source files
 .PHONY: test test-unit test-storage test-matrix test-docker test-bench generate-mocks
 
 # Package groups for parallel CI jobs
-STORAGE_PACKAGES := ./pkg/storage/sqlite/... ./pkg/storage/mysql/... ./pkg/storage/postgres/... ./pkg/storage/memory/... ./pkg/storage/migrate/...
+STORAGE_PACKAGES := ./pkg/storage/sqlite/... ./pkg/storage/mysql/... ./pkg/storage/postgres/... ./pkg/storage/memory/... ./pkg/storage/xugu/... ./pkg/storage/migrate/...
 MATRIX_PACKAGES := ./tests/... ./cmd/run/... ./cmd/validatemodels/...
 
 test: generate-mocks ## Run all tests. To run a specific test, pass the FILTER var. Usage `make test FILTER="TestCheckLogs"`
@@ -104,21 +104,19 @@ test: generate-mocks ## Run all tests. To run a specific test, pass the FILTER v
 .PHONY: test-xugu-smoke test-xugu-integration test-xugu-handshake test-xugu-migration
 test-xugu-smoke: ## Run one opt-in store lifecycle and independent model validation against a migrated Xugu test schema
 	@test "$${XUGU_SMOKE:-}" = 1 && test -n "$${XUGU_TEST_DSN:-}" || { echo 'Set XUGU_SMOKE=1 and inject XUGU_TEST_DSN for an authorized migrated test schema.' >&2; exit 1; }
-	@test "$$(go env GOOS)" = linux && test "$$(go env CGO_ENABLED)" = 1 || { echo 'Linux and CGO are required.' >&2; exit 1; }
 	@set -eu; tmp=$$(mktemp -d); trap 'rm -f "$$tmp/openfga"; rmdir "$$tmp"' EXIT; \
-		go build -mod=readonly -tags=xugu -o "$$tmp/openfga" ./cmd/openfga; \
-		XUGU_TEST_CLI="$$tmp/openfga" go test -mod=readonly -tags="xugu xugu_integration" -count=1 -timeout=75s -run '^TestXuguStoreSmoke$$' -v ./tests/xuguintegration
+		go build -mod=readonly -o "$$tmp/openfga" ./cmd/openfga; \
+		XUGU_TEST_CLI="$$tmp/openfga" go test -mod=readonly -tags=xugu_integration -count=1 -timeout=75s -run '^TestXuguStoreSmoke$$' -v ./tests/xuguintegration
 
-test-xugu-handshake: ## Verify the migration connection timeout using loopback only (no database credentials)
-	@go test -tags="xugu xugu_integration" -count=1 -timeout=20s -run '^TestXuguHandshakeTimeout$$' ./tests/xuguintegration
+test-xugu-handshake: ## Verify the migration connection budget using loopback only (no database credentials)
+	@go test -tags=xugu_integration -count=1 -timeout=20s -run '^TestXuguHandshakeTimeout$$' ./tests/xuguintegration
 
 test-xugu-integration: ## Run four live suites on a dedicated, pre-migrated disposable Xugu fixture
-	@bash -o pipefail -c 'go test -json -tags="xugu xugu_integration" -count=1 -timeout=45m -run "^TestXuguIntegration$$" ./tests/xuguintegration | python3 tests/xuguintegration/verify_events.py'
+	@bash -o pipefail -c 'go test -json -tags=xugu_integration -count=1 -timeout=45m -run "^TestXuguIntegration$$" ./tests/xuguintegration | python3 tests/xuguintegration/verify_events.py'
 
 test-xugu-migration: ## Run TC-XG-004 concurrent initialization on a dedicated EMPTY Xugu schema (creates and drops DDL)
 	@test "$${XUGU_MIGRATION_CONCURRENCY:-}" = 1 && test -n "$${XUGU_TEST_DSN:-}" || { echo 'Set XUGU_MIGRATION_CONCURRENCY=1, XUGU_TEST_DISPOSABLE=1 and inject XUGU_TEST_DSN for an empty, disposable Xugu schema.' >&2; exit 1; }
-	@test "$$(go env GOOS)" = linux && test "$$(go env CGO_ENABLED)" = 1 || { echo 'Linux and CGO are required.' >&2; exit 1; }
-	@go test -mod=readonly -tags="xugu xugu_integration" -count=1 -timeout=5m -run '^TestXuguConcurrentInitialization$$' -v ./pkg/storage/migrate
+	@go test -mod=readonly -tags=xugu_integration -count=1 -timeout=5m -run '^TestXuguConcurrentInitialization$$' -v ./pkg/storage/migrate
 
 # Split test targets use per-package coverage (no -coverpkg=./...) for faster compilation.
 # Use `make test` for cross-package coverage metrics.

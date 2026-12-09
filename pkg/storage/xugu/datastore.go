@@ -17,6 +17,9 @@ import (
 	"github.com/openfga/openfga/pkg/storage/sqlcommon"
 )
 
+// ErrDriverNotRegistered is retained for callers that referenced it, but it is
+// no longer reachable: the pure-Go driver registers itself in every build, so no
+// build can lack the driver. Kept to avoid breaking external references.
 var ErrDriverNotRegistered = errors.New("xugu requires a build with the Xugu driver registered")
 
 type Datastore struct {
@@ -114,8 +117,11 @@ func sqlError(err error, _ ...interface{}) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return storage.ErrNotFound
 	}
-	// The SDK currently exposes server codes as a bracketed prefix, not a Go type.
-	if strings.HasPrefix(err.Error(), "[E13001]") {
+	// Server codes reach us as an error string, not a Go type. Neither driver
+	// documents a stable wrapper, so match the bracketed code wherever it sits:
+	// the native SDK driver prefixes it, the pure-Go driver wraps it in its own
+	// "xugu: ..." text.
+	if strings.Contains(err.Error(), "[E13001]") {
 		return fmt.Errorf("%w: %w", storage.ErrCollision, err)
 	}
 	return fmt.Errorf("xugu: %w", err)

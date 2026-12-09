@@ -1,4 +1,4 @@
-// Package xugubuild tests SDK registration without opening a connection.
+// Package xugubuild tests driver registration without opening a connection.
 package xugubuild
 
 import (
@@ -9,8 +9,11 @@ import (
 	_ "github.com/openfga/openfga/pkg/storage/xugu"
 )
 
+// The pure-Go driver needs no build tag, cgo or platform constraint, so it is
+// registered in every build. A missing registration means the dependency was
+// dropped or the import was removed.
 func TestXuguDriverRegistration(t *testing.T) {
-	if got := slices.Contains(sql.Drivers(), "xugu"); got != wantDriver {
-		t.Fatalf("xugu registered: %t, want %t", got, wantDriver)
+	if !slices.Contains(sql.Drivers(), "xugu") {
+		t.Fatal("xugu driver is not registered; the pure-Go driver import is missing")
 	}
 }

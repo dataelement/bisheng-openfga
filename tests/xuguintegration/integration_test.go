@@ -1,4 +1,4 @@
-//go:build linux && cgo && xugu && xugu_integration && (amd64 || arm64)
+//go:build xugu_integration
 
 package xuguintegration_test
 
@@ -39,6 +39,12 @@ func TestXuguIntegration(t *testing.T) {
 	cfg.Datastore.Engine = "xugu"
 	cfg.Datastore.URI = uri
 	cfg.Log.Level = "error"
+	// Mirror the reference backends' matrix harness (tests/check, tests/listobjects,
+	// tests/listusers) so all backends are compared under the same configuration.
+	// Leaving these off would hide driver-independent defects: enabling the shared
+	// iterator is exactly how the conditional-filter cache bug (T010) surfaced.
+	cfg.SharedIterator.Enabled = true
+	cfg.CheckIteratorCache.Enabled = true
 	cfg.ListObjectsDeadline = 0
 	cfg.ListUsersDeadline = 0
 	tests.StartServerWithExistingDatastore(t, cfg)

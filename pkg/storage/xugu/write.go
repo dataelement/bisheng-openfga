@@ -55,12 +55,24 @@ func lockExisting(ctx context.Context, tx *sql.Tx, store string, keys []lockKey,
 		return err
 	}
 	defer rows.Close()
+	// The native SDK driver appends a ROWID column to FOR UPDATE results; the
+	// pure-Go driver does not. Scan the six known columns and absorb any surplus
+	// so the query works on both.
+	cols, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	surplus := max(0, len(cols)-6)
 	for rows.Next() {
 		var k lockKey
 		var name sql.NullString
 		var data []byte
-		var rowID any // Xugu appends ROWID to FOR UPDATE results.
-		if err := rows.Scan(&k.objectType, &k.objectID, &k.relation, &k.user, &name, &data, &rowID); err != nil {
+		dest := []any{&k.objectType, &k.objectID, &k.relation, &k.user, &name, &data}
+		for i := 0; i < surplus; i++ {
+			var ignored any
+			dest = append(dest, &ignored)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return err
 		}
 		k.userType = string(tuple.GetUserTypeFromUser(k.user))

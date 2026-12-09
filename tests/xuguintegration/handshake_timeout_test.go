@@ -1,4 +1,4 @@
-//go:build linux && cgo && xugu && xugu_integration && (amd64 || arm64)
+//go:build xugu_integration
 
 package xuguintegration_test
 
@@ -21,11 +21,11 @@ import (
 // fixture.
 //
 // What this proves: the caller returns a budget error within the configured
-// budget plus scheduling tolerance, and therefore never reaches DDL. What it
-// does NOT prove: that the native handshake stopped. The SDK has no interruption
-// primitive, so the abandoned socket and thread are reclaimed only when the
-// process exits. A watchdog kill would be an automated failure; this test
-// requires the child to exit on its own, and to say so with the budget error.
+// budget plus scheduling tolerance, and therefore never reaches DDL. With the
+// pure-Go driver the deadline reaches the socket (net.Conn.SetDeadline), so the
+// handshake itself is interrupted rather than abandoned; the retained
+// ErrXuguConnectBudget path is a CLI-level backstop. A watchdog kill would be an
+// automated failure: the child must exit on its own and report the budget error.
 func TestXuguHandshakeTimeout(t *testing.T) {
 	const child = "OPENFGA_HANDSHAKE_TEST_PORT"
 	if port := os.Getenv(child); port != "" {
@@ -78,5 +78,5 @@ func TestXuguHandshakeTimeout(t *testing.T) {
 	if elapsed > 4*time.Second {
 		t.Fatalf("budget not honoured: elapsed=%v, budget 3s with 1s tolerance", elapsed)
 	}
-	t.Logf("budget honoured in %v; the native handshake was abandoned, not cancelled", elapsed)
+	t.Logf("budget honoured in %v; the driver deadline interrupts the blocked handshake", elapsed)
 }

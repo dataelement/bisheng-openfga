@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -35,7 +36,7 @@ func NewValidateCommand() *cobra.Command {
 	}
 
 	flags := cmd.Flags()
-	flags.String(datastoreEngineFlag, "", "the datastore engine (xugu requires the dedicated Linux CGO build)")
+	flags.String(datastoreEngineFlag, "", "the datastore engine")
 	flags.String(datastoreURIFlag, "", "the connection uri to the datastore")
 	flags.String(datastoreUsernameFlag, "", "overwrite the username in the connection string")
 	flags.String(datastorePasswordFlag, "", "overwrite the password in the connection string")
@@ -126,7 +127,9 @@ func ValidateAllAuthorizationModels(ctx context.Context, db storage.OpenFGADatas
 		for _, store := range stores {
 			latestModel, err := db.FindLatestAuthorizationModel(ctx, store.GetId())
 			if err != nil {
-				fmt.Printf("no models in store %s \n", store.GetId())
+				// Progress goes to stderr: stdout carries only the JSON result,
+				// which callers parse.
+				fmt.Fprintf(os.Stderr, "no models in store %s \n", store.GetId())
 			}
 
 			continuationTokenModels := ""

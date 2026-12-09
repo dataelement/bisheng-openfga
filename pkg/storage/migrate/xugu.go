@@ -28,15 +28,16 @@ const defaultXuguClaimPoll = 250 * time.Millisecond
 var errXuguClaimHeld = errors.New("another xugu migration owns baseline initialization")
 
 // ErrXuguConnectBudget reports that the connection budget elapsed while a
-// native SDK call was still running. The call is abandoned, not cancelled: the
-// SDK exposes no interruption primitive, so the socket and its thread are
-// reclaimed only when the process exits. This bounds the migrate CLI so it
-// never runs DDL after the budget; it is not evidence that the SDK call
-// stopped, and must not be recorded as cancellation (§AC-10/AC-11).
-var ErrXuguConnectBudget = errors.New("xugu connection budget elapsed; the native SDK call cannot be interrupted")
+// connection or ping was still in flight. It is a CLI-level backstop: the
+// pure-Go driver propagates the deadline to the socket, so the blocked call
+// should already have returned by this point. Reaching this error therefore
+// indicates the driver deadline did not take effect, and the goroutine is
+// abandoned rather than cancelled. Either way the migrate CLI must not proceed
+// to DDL after the budget.
+var ErrXuguConnectBudget = errors.New("xugu connection budget elapsed before the driver returned")
 
-// xuguAbandonDrain bounds how long the abandoned goroutine is watched for a
-// late result. It is a cleanup convenience, not a cancellation deadline.
+// xuguAbandonDrain bounds how long the backstop watches an abandoned goroutine
+// for a late result. It is a cleanup convenience, not a cancellation deadline.
 const xuguAbandonDrain = 5 * time.Second
 
 type xuguConnectStage int
@@ -47,8 +48,8 @@ const (
 )
 
 // xuguConnect acquires one pinned session for the migration. Every stage runs
-// in a goroutine so the caller can honour the connection budget even though the
-// SDK cannot be interrupted; nothing is executed against the schema here, so a
+// in a goroutine so the caller honours the connection budget even if the driver
+// deadline fails to return; nothing is executed against the schema here, so a
 // budget expiry is guaranteed to happen before any DDL.
 func xuguConnect(ctx context.Context, db *sql.DB, budget time.Duration) (*sql.Conn, error) {
 	type result struct {
