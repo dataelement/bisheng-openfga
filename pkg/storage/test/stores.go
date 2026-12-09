@@ -14,7 +14,7 @@ import (
 	"github.com/openfga/openfga/pkg/testutils"
 )
 
-func StoreTest(t *testing.T, datastore storage.OpenFGADatastore) {
+func StoreTest(t *testing.T, datastore storage.OpenFGADatastore, baseline storeBaseline) {
 	ctx := context.Background()
 
 	entropy := ulid.DefaultEntropy()
@@ -25,6 +25,11 @@ func StoreTest(t *testing.T, datastore storage.OpenFGADatastore) {
 		numStores               = 10
 		numStoresWithSharedName = 3
 	)
+
+	// This suite asserts on whole-database properties, so it needs a fixture
+	// without unrelated live stores. The baseline is captured before the suite
+	// writes, otherwise the suite's own stores would trip the check.
+	skipUnlessStoreSuitePreconditions(t, baseline, numStores+numStoresWithSharedName)
 
 	stores := make([]*openfgav1.Store, 0, numStores+numStoresWithSharedName)
 

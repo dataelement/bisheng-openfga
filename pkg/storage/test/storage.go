@@ -27,6 +27,11 @@ var (
 )
 
 func RunAllTests(t *testing.T, ds storage.OpenFGADatastore) {
+	// Capture the store baseline before any subtest writes, so the whole-database
+	// assertions in TestStore judge the fixture state rather than the suite's own
+	// accumulated stores.
+	storeBaseline := captureStoreBaseline(t, ds)
+
 	t.Run("TestDatastoreIsReady", func(t *testing.T) {
 		status, err := ds.IsReady(context.Background())
 		require.NoError(t, err)
@@ -47,8 +52,10 @@ func RunAllTests(t *testing.T, ds storage.OpenFGADatastore) {
 	// Assertions.
 	t.Run("TestWriteAndReadAssertions", func(t *testing.T) { AssertionsTest(t, ds) })
 
-	// Stores.
-	t.Run("TestStore", func(t *testing.T) { StoreTest(t, ds) })
+	// Stores last: it asserts on whole-database counts, so it must see the same
+	// baseline the suite started from. storeBaseline is captured before any
+	// subtest writes anything.
+	t.Run("TestStore", func(t *testing.T) { StoreTest(t, ds, storeBaseline) })
 }
 
 // BootstrapFGAStore is a utility to write an FGA model and relationship tuples to a datastore.
