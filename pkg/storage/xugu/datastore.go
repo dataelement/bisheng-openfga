@@ -36,10 +36,6 @@ func New(uri string, cfg *sqlcommon.Config) (*Datastore, error) {
 	if err != nil {
 		return nil, err
 	}
-	uri, err = ApplyLockTimeout(uri, LockTimeoutFromEnv())
-	if err != nil {
-		return nil, err
-	}
 	db, err := sql.Open("xugu", uri)
 	if err != nil {
 		return nil, errors.New("could not open xugu connection")

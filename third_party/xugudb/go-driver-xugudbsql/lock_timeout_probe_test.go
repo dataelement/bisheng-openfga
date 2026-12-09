@@ -18,10 +18,16 @@ import (
 //
 // This is a probe, not acceptance evidence: it requires an explicit opt-in,
 // creates a uniquely named table in the configured schema, and drops it
-// afterwards. Production keeps LOCK_TIMEOUT opt-in and disabled until the
-// behaviour observed here has been reviewed (see docs/xugu12-operations.md).
+// afterwards. It is the reproducible evidence behind the finding that
+// LOCK_TIMEOUT does nothing on XuguDB 12.0.0; no production code reads that
+// field (see docs/xugu12-operations.md).
 //
-// Observed bundle: none yet. Compile-verified only; no live server was used.
+// Observed bundle: XuguDB 12.0.0, Linux ARM64. The control case blocks without
+// bound while nothing is configured; none of the candidate spellings
+// (`LOCK_TIMEOUT`, `LOCKTIMEOUT`, `lock_timeout` in the DSN; `SET lock_timeout
+// TO 2`) bounded a row-lock wait within 10s. `SET lock_timeout=2` is a syntax
+// error ("expecting ON or TO or OFF"). The field is therefore ineffective; use
+// the server parameter def_lock_timeout instead.
 func TestLockTimeoutBoundsRowLockWait(t *testing.T) {
 	if os.Getenv("XUGU_TEST_CREATE_PROBE") != "1" {
 		t.Skip("requires isolated OpenFGA probe table")
@@ -90,58 +96,121 @@ func TestLockTimeoutBoundsRowLockWait(t *testing.T) {
 		}
 	})
 
-	t.Run("lock_timeout_bounds_wait", func(t *testing.T) {
-		const configured = "2"
-		bounded, err := sql.Open("xugu", withLockTimeout(dsn, configured))
-		if err != nil {
-			t.Fatal("open bounded pool failed")
-		}
-		defer bounded.Close()
-		release := holdRowLock(t, db, table)
-		defer release()
-		type outcome struct {
-			err     error
-			elapsed time.Duration
-		}
-		done := make(chan outcome, 1)
-		go func() {
-			start := time.Now()
-			_, execErr := bounded.Exec("UPDATE " + table + " SET v=v+1 WHERE n=1")
-			done <- outcome{err: execErr, elapsed: time.Since(start)}
-		}()
-		select {
-		case got := <-done:
-			if got.err == nil {
-				t.Fatal("the statement succeeded despite a held row lock")
+	// Try every plausible spelling plus the SQL forms, so "LOCK_TIMEOUT did not
+	// work" cannot be explained away by a key-name mistake. Each candidate gets
+	// its own bounded observation window; a candidate that does not bound the
+	// wait is released and reported rather than aborting the run.
+	//
+	// Observed on XuguDB 12.0.0: the control blocks without bound while nothing
+	// is configured, and none of the candidates below bounded the wait within
+	// 10s. "=" is a syntax error in SET ("expecting ON or TO or OFF"); "TO" is
+	// accepted but had no effect. Record the outcome before concluding that the
+	// field is unusable.
+	for _, candidate := range []struct {
+		name   string
+		dsn    string
+		setSQL string
+	}{
+		{name: "LOCK_TIMEOUT=2", dsn: withLockTimeout(dsn, "LOCK_TIMEOUT", "2")},
+		{name: "LOCKTIMEOUT=2", dsn: withLockTimeout(dsn, "LOCKTIMEOUT", "2")},
+		{name: "lock_timeout=2", dsn: withLockTimeout(dsn, "lock_timeout", "2")},
+		{name: "SET lock_timeout=2", dsn: dsn, setSQL: "SET lock_timeout=2"},
+		// The "=" form was rejected with "expecting ON or TO or OFF", which
+		// suggests this spelling is the supported one.
+		{name: "SET lock_timeout TO 2", dsn: dsn, setSQL: "SET lock_timeout TO 2"},
+	} {
+		t.Run(candidate.name, func(t *testing.T) {
+			bounded, err := sql.Open("xugu", candidate.dsn)
+			if err != nil {
+				t.Fatalf("open bounded pool failed: %v", err)
 			}
-			t.Logf("LOCK_TIMEOUT=%s surfaced after %v: %v", configured, got.elapsed.Round(time.Millisecond), got.err)
-			// Record the observed unit instead of assuming one: a value of 2 that
-			// fails in milliseconds and one that fails in seconds mean different
-			// things for the opt-in documentation.
-			if got.elapsed < 100*time.Millisecond {
-				t.Log("unit looks sub-second; review before enabling LOCK_TIMEOUT")
+			defer bounded.Close()
+			if candidate.setSQL != "" {
+				conn, err := bounded.Conn(context.Background())
+				if err != nil {
+					t.Fatalf("pin session: %v", err)
+				}
+				defer conn.Close()
+				if _, err := conn.ExecContext(context.Background(), candidate.setSQL); err != nil {
+					t.Logf("%s rejected: %v", candidate.setSQL, err)
+					return
+				}
+				release := holdRowLock(t, db, table)
+				defer release()
+				observeBlockedWait(t, conn, table, candidate.name)
+				return
 			}
-			if got.elapsed > 30*time.Second {
-				t.Fatalf("the wait was not meaningfully bounded (%v)", got.elapsed)
-			}
-		case <-time.After(40 * time.Second):
-			t.Fatalf("LOCK_TIMEOUT=%s did not bound the wait; it is not a usable timeout", configured)
-		}
-	})
+			release := holdRowLock(t, db, table)
+			defer release()
+			observeBlockedWaitExec(t, bounded, table, candidate.name)
+		})
+	}
 }
 
-// withLockTimeout appends the opt-in field, tolerating a trailing delimiter.
-func withLockTimeout(dsn, value string) string {
+// observeBlockedWait reports whether an UPDATE on a held row returns within the
+// observation window. A statement that returns early is the only proof that the
+// candidate setting bounded the wait; a clean timeout proves it did not.
+func observeBlockedWait(t *testing.T, conn *sql.Conn, table, name string) {
+	t.Helper()
+	type outcome struct {
+		err     error
+		elapsed time.Duration
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		start := time.Now()
+		_, execErr := conn.ExecContext(context.Background(), "UPDATE "+table+" SET v=v+1 WHERE n=1")
+		done <- outcome{err: execErr, elapsed: time.Since(start)}
+	}()
+	select {
+	case got := <-done:
+		t.Logf("%s bounded the wait after %v: %v", name, got.elapsed.Round(time.Millisecond), got.err)
+	case <-time.After(10 * time.Second):
+		t.Logf("%s did NOT bound the wait within 10s", name)
+	}
+}
+
+// observeBlockedWaitExec is observeBlockedWait for a pool rather than a pinned
+// session. The abandoned statement finishes once the caller releases the lock.
+func observeBlockedWaitExec(t *testing.T, db *sql.DB, table, name string) {
+	t.Helper()
+	type outcome struct {
+		err     error
+		elapsed time.Duration
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		start := time.Now()
+		_, execErr := db.Exec("UPDATE " + table + " SET v=v+1 WHERE n=1")
+		done <- outcome{err: execErr, elapsed: time.Since(start)}
+	}()
+	select {
+	case got := <-done:
+		t.Logf("%s bounded the wait after %v: %v", name, got.elapsed.Round(time.Millisecond), got.err)
+		if got.err == nil {
+			t.Logf("%s: the statement succeeded despite a held row lock", name)
+		}
+	case <-time.After(10 * time.Second):
+		t.Logf("%s did NOT bound the wait within 10s", name)
+	}
+}
+
+// withLockTimeout appends a candidate field, tolerating a trailing delimiter.
+func withLockTimeout(dsn, key, value string) string {
 	base := strings.TrimSuffix(dsn, ";")
-	return base + ";LOCK_TIMEOUT=" + value
+	return base + ";" + key + "=" + value
 }
 
 // holdRowLock opens a dedicated session, locks row 1 and returns a function that
 // releases the lock. Callers must call it exactly once per successful lock.
+//
+// The transaction deliberately uses context.Background() rather than a
+// short-lived context: cancelling the context would roll the transaction back
+// and silently release the lock, which would make every blocked-wait assertion
+// pass for the wrong reason.
 func holdRowLock(t *testing.T, db *sql.DB, table string) func() {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		t.Fatalf("acquire lock session: %v", err)
@@ -151,10 +220,18 @@ func holdRowLock(t *testing.T, db *sql.DB, table string) func() {
 		_ = conn.Close()
 		t.Fatalf("begin lock transaction: %v", err)
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE "+table+" SET v=v+1 WHERE n=1"); err != nil {
+	res, err := tx.ExecContext(ctx, "UPDATE "+table+" SET v=v+1 WHERE n=1")
+	if err != nil {
 		_ = tx.Rollback()
 		_ = conn.Close()
 		t.Fatalf("acquire row lock: %v", err)
+	}
+	// Prove the lock is real before any caller relies on it: an autocommitted
+	// statement would report a row count but hold nothing.
+	if affected, err := res.RowsAffected(); err == nil && affected != 1 {
+		_ = tx.Rollback()
+		_ = conn.Close()
+		t.Fatalf("row lock touched %d rows, want 1", affected)
 	}
 	var once bool
 	return func() {

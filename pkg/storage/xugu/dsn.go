@@ -2,62 +2,12 @@ package xugu
 
 import (
 	"errors"
-	"os"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
 var errUnsafeDSNOverride = errors.New("cannot safely override Xugu DSN credentials")
-
-// LockTimeoutEnv names the opt-in setting for the server-side lock wait limit.
-// It is empty by default: the parameter is not documented by the SDK vendor and
-// its unit and scope must be confirmed against a real server before enabling.
-const LockTimeoutEnv = "OPENFGA_XUGU_LOCK_TIMEOUT"
-
-// LockTimeoutFromEnv returns the configured raw lock timeout value, or "" when
-// the setting is absent.
-func LockTimeoutFromEnv() string {
-	return strings.TrimSpace(os.Getenv(LockTimeoutEnv))
-}
-
-// ApplyLockTimeout adds LOCK_TIMEOUT to a semicolon-separated Xugu DSN. An empty
-// value leaves the DSN untouched. The value is passed through unmodified because
-// the vendor does not document the unit; the accompanying probe test is what
-// establishes whether a given value is honoured.
-//
-// LOCK_TIMEOUT only bounds waits for row locks inside the server. It does not
-// bound connection handshakes or a stalled network read, and it is therefore not
-// a substitute for the cancellation primitive the SDK is missing.
-func ApplyLockTimeout(dsn, value string) (string, error) {
-	if value == "" {
-		return dsn, nil
-	}
-	if !plainDSNValue(value) {
-		return "", errUnsafeDSNOverride
-	}
-	fields := strings.Split(dsn, ";")
-	for i, field := range fields {
-		if field == "" {
-			continue
-		}
-		key, existing, ok := strings.Cut(field, "=")
-		if !ok || !plainDSNKey(key) || !plainDSNValue(existing) {
-			return "", errUnsafeDSNOverride
-		}
-		if strings.EqualFold(key, "LOCK_TIMEOUT") {
-			// Overwrite in place so the caller's explicit setting wins and the
-			// server never sees a duplicate key.
-			fields[i] = key + "=" + value
-			return strings.Join(fields, ";"), nil
-		}
-	}
-	if fields[len(fields)-1] == "" {
-		fields = fields[:len(fields)-1]
-	}
-	fields = append(fields, "LOCK_TIMEOUT="+value)
-	return strings.Join(fields, ";"), nil
-}
 
 // OverrideDSNCredentials rewrites User and PWD in a semicolon-separated Xugu DSN.
 // An empty argument leaves that credential untouched; with neither argument set,

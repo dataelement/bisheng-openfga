@@ -108,10 +108,6 @@ func migrateXugu(cfg MigrationConfig) error {
 	if err != nil {
 		return err
 	}
-	uri, err = xugu.ApplyLockTimeout(uri, xugu.LockTimeoutFromEnv())
-	if err != nil {
-		return err
-	}
 	db, err := sql.Open("xugu", uri)
 	if err != nil {
 		return errors.New("could not open xugu connection")

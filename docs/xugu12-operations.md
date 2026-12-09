@@ -35,26 +35,48 @@
 
 TC-XG-004 的双任务并发迁移需要**一个空的、专用的可销毁 schema**，不能复用已迁移的测试库。注入 `XUGU_TEST_DSN` 指向该 schema，并设置 `XUGU_MIGRATION_CONCURRENCY=1`、`XUGU_TEST_DISPOSABLE=1` 后运行 `make test-xugu-migration`。用例先用迁移自身的探测确认六个专用对象都不存在，不满足即拒绝运行，避免在已迁移 schema 上误判成功。它依次验证：空 schema 上两个任务并发初始化（恰好一套基线、一条 revision 5，另一任务或等待后只读复核、或在 DDL 前报认领被占用）、已完成后并发调用只读、以及删除版本记录模拟中断后不被接管。测试成功时删除自己创建的专用对象以便重跑；若基线未通过则保留现场供检查。
 
-已复现的限制：SDK 不提供取消或超时能力（详见[供应商需求清单](xugu-sdk-cancellation-requirements.md)）。TCP 已接受但握手不应答时，原生握手会一直阻塞。`migrate` 现用进程级预算止损：到达 `--timeout` 即返回 `ErrXuguConnectBudget` 并非零退出，期间不执行任何 DDL；但底层调用是被**遗弃**而非中止，socket 与线程由进程退出回收。因此：
+已复现的限制：SDK 不提供取消或超时能力（详见[供应商需求清单](xugu-sdk-cancellation-requirements.md)）。官网文档给出了更强的依据：官方 C 接口 XGCI 的 40 个接口中无任何取消入口、错误码表也无取消类错误码；而超时能力在 XGCI 已存在（`XGCI_ATTR_SESS_TIMEOUT`），只是我们使用的 XGC 驱动未暴露。TCP 已接受但握手不应答时，原生握手会一直阻塞。`migrate` 现用进程级预算止损：到达 `--timeout` 即返回 `ErrXuguConnectBudget` 并非零退出，期间不执行任何 DDL；但底层调用是被**遗弃**而非中止，socket 与线程由进程退出回收。因此：
 
 - 运维可以依赖"`migrate` 不会超过预算继续建库"，这已实测。
 - 不能依赖"连接或请求已在预算内释放"。服务端查询与读取取消仍无法在时限内停止，AC-10 保持未通过；外部 watchdog 只是观测或止损，不是通过依据。
 
 缓存撤权、真实连接故障回收及非 NULL 空 BLOB 的兼容限制亦应按[功能规格](../features/v3.1.0/001-xugudb12-datastore/spec.md)单独验收。
 
-## 行锁等待上限（opt-in，未验证）
+## 行锁等待上限：本 SDK 不可用（实测）
 
-SDK 唯一可用的超时类参数是连接串字段 `LOCK_TIMEOUT`，它限制服务端行锁等待。厂商未在文档中说明该参数的取值单位与作用范围（导出符号与头文件均无相关声明，仅动态库内出现该键名），因此：
+SDK 的连接串里有一个 `LOCK_TIMEOUT` 键名，官网 ODBC 示例使用 `LockTimeout=60000`（毫秒），而服务端参数 `def_lock_timeout` 以秒计，口径本就不一致。在 XuguDB 12.0.0 真库上实测了所有可能写法，结论是**该字段对行锁等待没有任何限制作用**：
 
-- 默认关闭。只有设置 `OPENFGA_XUGU_LOCK_TIMEOUT=<值>` 时才写入 DSN，三个入口与迁移共享该设置。
-- 写入前按凭据同样的规则校验取值，拒绝分号、引号、花括号、控制字符及 `IPS=`，避免 DSN 字段注入。
-- 它只作用于服务端行锁等待，**不能**替代握手或网络读的取消能力，也不能让阻塞的原生调用提前返回。
+| 候选 | 结果 |
+| --- | --- |
+| 不配置（对照） | 行锁被占用时**无界等待**（10s 窗口内不返回），证明锁确实持有 |
+| 连接串 `LOCK_TIMEOUT=2` | 10s 内未生效 |
+| 连接串 `LOCKTIMEOUT=2` | 10s 内未生效 |
+| 连接串 `lock_timeout=2` | 10s 内未生效 |
+| `SET lock_timeout=2` | 语法错误：`[E19132] 语法错误 … expecting ON or TO or OFF` |
+| `SET lock_timeout TO 2` | 语句被接受，但 10s 内仍未生效 |
 
-放开前需在真库确认单位与生效范围：
+因此 OpenFGA **不读取该字段**，也没有提供对应配置项——此前接入的 opt-in 已移除，避免让人误以为可用。需要限制加锁等待时，改用服务端参数 `def_lock_timeout`（`xugu.ini`，单位秒），它作用于整个实例而不是单条连接。
+
+如果供应商后续给出真正生效的机制，复现方法如下（探测会创建并删除本次随机命名的 `OPENFGA_LOCK_*` 表）：
 
 ```bash
 XUGU_TEST_CREATE_PROBE=1 XUGU_TEST_DSN='…' \
 go test -tags xugu_probe -run '^TestLockTimeoutBoundsRowLockWait$' -v ./third_party/xugudb/go-driver-xugudbsql
 ```
 
-该探测先建立对照（不配置时无界等待），再用 `LOCK_TIMEOUT=2` 观察报错耗时，据此判断单位是秒还是毫秒。探测会创建并删除本次随机命名的 `OPENFGA_LOCK_*` 表；结果记录到[任务](../features/v3.1.0/001-xugudb12-datastore/tasks.md)后方可评估是否在生产启用。
+该探测先建立对照（不配置时必须无界等待，否则说明锁未真正持有），再逐个观察候选写法能否在 10 秒内让语句返回。2026-12-09 在 XuguDB 12.0.0 上运行的结果见上表。
+
+## 服务端超时参数（不依赖 SDK）
+
+官网《安装手册》的 `xugu.ini` 提供四个相关参数，可作为 SDK 能力缺失期间的缓解手段：
+
+| 参数 | 含义 | 单位 |
+| --- | --- | --- |
+| `login_timeout` | 登录超时时间 | 秒 |
+| `nio_timeout` | 网络读写超时 | 秒 |
+| `def_lock_timeout` | 默认等候加锁的最长时间 | 秒 |
+| `ddl_timeout` | DDL 操作加锁超时 | 毫秒 |
+
+`login_timeout` 与 `nio_timeout` 能限制服务端一侧的握手与读写停滞，使服务端主动断开，客户端随后从 `recv` 得到网络错误。
+
+**边界必须说清**：这些是服务端参数，不能替代客户端取消。服务端完全无响应（例如对端只是接受 TCP 后不发字节）时它们无效；服务端断开后客户端仍要等当前 `recv` 返回。因此它们只降低"永久挂住"的概率，不能作为 AC-10/AC-11 的通过证据，也不改变本后端的生产状态。
