@@ -1,6 +1,7 @@
 package storagewrappersutil
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -47,6 +48,23 @@ func ReadStartingWithUserKey(
 		}
 
 		b.WriteString("/" + strconv.FormatUint(hasher.Sum64(), 10))
+	}
+
+	// Conditions are part of the query, not just of the result: a filter for
+	// [oldcondition] selects a different row set than one with no condition
+	// filter at all. Leaving them out let a cached unconditional result be served
+	// to a conditional read (and vice versa). Sorted so that a reordered set of
+	// the same conditions reuses one entry.
+	if len(filter.Conditions) > 0 {
+		conditions := make([]string, len(filter.Conditions))
+		copy(conditions, filter.Conditions)
+		slices.Sort(conditions)
+
+		b.WriteString("/conditions:")
+		for _, c := range conditions {
+			b.WriteString(c)
+			b.WriteByte(',')
+		}
 	}
 	return b.String(), nil
 }
