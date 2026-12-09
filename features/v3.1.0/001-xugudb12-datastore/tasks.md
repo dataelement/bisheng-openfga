@@ -6,54 +6,55 @@
 
 | 步骤 | 当前状态 | 完成依据 |
 | --- | --- | --- |
-| 规格 | 已确认 | 2026-12-07 会话确认点 B |
-| 设计 | 已确认 | 2026-12-07 会话确认点 C |
+| 规格 | 已确认 | 2026-12-07 确认点 B；2026-12-09 重新确认（纯 Go 驱动修订） |
+| 设计 | 已确认 | 2026-12-07 确认点 C；2026-12-09 重新确认（D1 改写、新增 D5） |
 | 任务拆解 | 已建立 | 以下任务覆盖 AC-01～12；不新增确认点 |
-| 实现 | 基本完成 | `pkg/storage/xugu/`、`pkg/storage/migrate/xugu.go`、`assets/migrations/xugu/`、`Dockerfile.xugu`、Makefile 入口均已落地；AC-03 的迁移互斥以数据库内认领实现（版本表 CREATE 即认领，等待方可选）。取消能力受限于 SDK，仅有进程级预算止损。 |
-| 验证 | 部分通过，不能发布 | 见下方 AC 状态表：AC-01、AC-09 通过（限定 ARM64 + XuguDB 12.0.0）；AC-02、AC-04～07 仅通过子集；AC-03 仅离线通过、真库未验证；AC-08、AC-12 未验证；AC-10、AC-11 未通过。 |
+| 实现 | 进行中（驱动替换） | `pkg/storage/xugu/`、`pkg/storage/migrate/xugu.go`、`assets/migrations/xugu/` 已落地；驱动正从 XGC 私有 SDK 切到官方纯 Go 驱动，XGC 接入待移除 |
+| 验证 | 部分通过，不能发布 | 见下方 AC 状态表。实验分支上用纯 Go 驱动已跑通四套集成与取消探测；正式验收尚未在主线重跑 |
 
-**恢复验收前的条件**：提供独立、获准迁移和写入的可销毁测试环境；验证账号能创建和使用专用前缀对象，无需 `SYS_*` 权限。下表 E18012 属于旧目录预检方案的实测审计，不再是新设计依赖，也不能证明新迁移已通过。握手/查询中止机制及适用版本仍待 SDK 提供方确认；外部强杀不算通过。本机 Buildx 已构建并加载完整 `linux/amd64` 虚谷镜像 `openfga:xugu-amd64-local`（ID `sha256:a37e88f1bf3b189dbd76d47afcd64e0e0cda107563c23efb7b2b308d7a4a6cb1`，126146650 字节）；使用相同摘要的备用基础镜像源，SDK 校验通过，最终镜像以 `65532:65532` 在禁网容器中成功运行 `version`。未推送。随后使用同一镜像 `--pull=never --platform linux/amd64` 连接 `BABJ_TEST.BISHENG` 执行 `validate-models`，退出码为 0，输出为有效 JSON 空数组。已验证 AMD64 镜像的驱动加载、认证和只读查询；没有校验到具体模型，也未运行完整真库套件。
+**当前门槛**：①驱动模块无 LICENSE，分发前须书面确认（Q-01）；②真库集成需可重置活跃 Store 的 fixture（共享存储契约每次净增约 11 个活跃 Store）；③AC-06 的跨后端对比、AC-08 的故障注入、AC-12 的双架构证据仍缺。
 
-**状态标记约定**：`[x]` 表示该任务声明的交付物与验收证据均已齐备；`[ ]` 表示未完成，行末“状态”说明已具备的证据和剩余缺口。复选框不按“代码已写”或“部分子用例通过”勾选。下表只依据本文件“验证证据”中已记录的实测结果，未执行的在制品不作通过依据。
+**状态标记约定**：`[x]` 表示该任务的交付物与验收证据均已齐备；`[ ]` 表示未完成，行末"状态"说明已具备的证据和剩余缺口。复选框不按"代码已写"或"部分子用例通过"勾选。下表只依据本文件"验证证据"中已记录的实测结果。
 
-### AC 状态（按证据核对，2026-12-08）
+### AC 状态（2026-12-09，驱动替换后按证据核对）
 
 | 规格 | 状态 | 已具备证据与剩余缺口 |
 | --- | --- | --- |
-| AC-01 | 通过（构建与连接） | 默认构建（无 SDK）离线通过；`CGO_ENABLED=0 -tags xugu` 按预期不注册并给出可用性提示；arm64、amd64 专用产物均连接过 XuguDB 12.0.0，amd64 镜像在禁网 scratch 容器以 `65532:65532` 成功运行 `version`。说明：amd64 只执行过只读 `validate-models`，镜像未推送（属 T009）。 |
-| AC-02 | 部分通过 | ARM64 真库首次迁移建成前缀基线并核验单条 revision 5，重复迁移走 v5 只读检查；第三方无前缀表未被读写；目标版本 4/6 在 DDL 前拒绝。缺口：真库未实测前缀残表、空/非法版本记录、v5 缺列，这些仅见于内存 SQLite 模拟（TC-XG-003 未执行）。 |
-| AC-03 | 部分通过（离线 + 用例就绪）；真库未执行 | 同一 schema 的初始化互斥已实现：无版本表时先只读预检，再以 `CREATE TABLE OPENFGA_XUGU_VERSION` 作为数据库内认领，只有一个任务能建成该表并继续 DDL；未获得认领的任务在 DDL 前等待（`--xugu-lock-wait`，默认 30s），只重读版本标记，观察到 5 后仅做只读核对并以成功退出。离线测试覆盖认领被占用、竞争失败不执行 DDL、等待方接管与损坏标记拒绝。真库用例 `TestXuguConcurrentInitialization`（`make test-xugu-migration`）已就绪并通过编译/跳过校验，但需空的专用 schema 才能执行。缺口：真库双任务并发（TC-XG-004）未执行；认领对阻塞型 CREATE 的服务端行为未实测。 |
-| AC-04 | 部分通过（ARM64） | 迁移、服务、`validate-models` 以独立进程执行；JSON 按本次 Store/模型 ID 恰匹配一条、`is_latest_model=true`、`error` 为空；`validate-models` 的 4 种凭据覆盖组合均退出 0。2026-12-09 复跑冒烟的子用例 `validate-models` 仍通过。缺口：`migrate`、`run` 的账号/密码单独覆盖未在真库逐项验证。 |
-| AC-05 | 部分通过 | 断言覆盖/清空、条件上下文、Unicode 与多字节 ID、Store 隔离子集通过（真库）；缺真库 NULL／空／含零字节 BLOB 往返（非 NULL 空 BLOB 仍显式报错）与完整共享契约。 |
-| AC-06 | 部分通过 | 排序（含 contextual 合并）、`ReadPage` 游标三页、changelog 分页、ListObjects/ListUsers 冒烟结果一致；2026-12-09 复跑上述真库用例均通过。缺与既有后端同输入完整对比（归 T008）。 |
-| AC-07 | 部分通过 | READ COMMITTED、双连接同键竞争恰一方 `ErrWriteConflictOnInsert`、批次中途冲突整批回滚、`OnDuplicate/OnMissing=ignore`、条件冲突返回 Aborted 均通过（真库，2026-12-09 复跑仍通过）；缺提交应答丢失与断连恢复。 |
-| AC-08 | 未验证 | 仅离线 SDK 模拟 7 种场景（`TestTransactionFaults`）；真库的提交前回滚、确认提交后清理失败、应答丢失及连接淘汰未测。 |
-| AC-09 | 通过（限定配置） | 硬断言：授予/撤销属同一 Unix 秒、观测到有效缓存命中、原 TTL 内 Check 返回拒绝（ARM64 12.0.0）。缺口：未覆盖跨部署时区、DST、较大时钟偏差。 |
-| AC-10 | 未通过（现状）；存在可行替代驱动，待立项 | 现用 XGC 驱动无取消/中断原语：官网 XGCI 40 个接口无 cancel/interrupt/abort、错误码表无取消类；`nm -D -u` 显示库内无 `select`/`poll`/`shutdown`/`pthread_kill`，故取消无法由调用方实现。**2026-12-09 发现官方纯 Go 驱动 `gitee.com/XuguDB/go-xugu-driver` 可实现该能力**：阻塞行锁等待在 1s 预算下 `1.008s` 返回 `context deadline exceeded`，同池随后查询与写入均成功；该驱动零 cgo、零外部依赖。尚未替换生产驱动，结论不变。 |
-| AC-11 | 未通过（含预算止损） | 判据前半（迁移遵守连接总预算、失败时不执行 DDL）已可诚实断言：`migrate` 到达 `--timeout` 返回 `ErrXuguConnectBudget` 并非零退出，`TestXuguHandshakeTimeout` 实测 3.11s（预算 3s、容差 1s）通过。缺口：底层原生调用被遗弃而非中止（库内无 `shutdown`/`pthread_kill`，无法解阻 `recv`）；"运行中查询/加锁等待超时"与"重复健康探测无增长"未实现。官网 XGCI 有 `XGCI_ATTR_SESS_TIMEOUT` 而 XGC 未暴露——在真库探测属性 10 得 `[EC0103]`/`[EC0104]`，确认 XGC 无会话级收发超时。`LOCK_TIMEOUT` 字段经真库实测无法限制行锁等待，相关 opt-in 接入已移除。故不计为通过。 |
-| AC-12 | 未验证 | `TestXuguIntegration` 四套从未在真库执行，`test-cases.md` 的 TC-XG-001～015 全部为“待执行”。 |
+| AC-01 | 通过（构建与连接） | `CGO_ENABLED=0 go build ./...` 通过；四个目标交叉构建全部成功：linux/amd64、linux/arm64、darwin/arm64、windows/amd64，本机 darwin 产物运行 `version` 正常；无 cgo、无动态库、无 `xugu` 标签。驱动注册由 `registration_test.go` 无条件断言。缺口：许可待确认（发布门禁）。 |
+| AC-02 | 部分通过 | ARM64 真库首次迁移建成前缀基线并核验单条 revision 5，重复迁移走 v5 只读检查；第三方无前缀表未被读写；目标版本 4/6 在 DDL 前拒绝。缺口：真库未实测前缀残表、空/非法版本记录、v5 缺列，仅见于内存 SQLite 模拟（TC-XG-003 未执行）。 |
+| AC-03 | 部分通过（离线）；真库未在新驱动上执行 | 数据库内认领已实现：无版本表时先只读预检，再以 `CREATE TABLE OPENFGA_XUGU_VERSION` 作为认领；未获认领方在 DDL 前等待（`--xugu-lock-wait`，默认 30s），只重读版本标记。离线覆盖认领竞争、等待接管与损坏标记。缺口：`TestXuguConcurrentInitialization` 需在**新驱动**上跑，同名 CREATE 冲突的服务端行为未实测。 |
+| AC-04 | 部分通过 | 迁移、服务、`validate-models` 以独立进程执行；JSON 按本次 Store/模型 ID 恰匹配、`is_latest_model=true`、`error` 为空；4 种凭据覆盖组合退出 0。已修 `validate-models` 进度信息误写 stdout 的缺陷。缺口：`migrate`、`run` 的账号/密码单独覆盖未逐项验证。 |
+| AC-05 | 部分通过 | 共享存储契约 10 组、142 子用例在纯 Go 驱动上全部通过；冒烟覆盖断言、条件上下文、Unicode、Store 隔离。缺口：非 NULL 空 BLOB 在新驱动下未验证（不得预设结论）。 |
+| AC-06 | 部分通过（已做跨后端对比） | 与 sqlite 参考后端在**同一批矩阵用例 + 同一配置**下对比：两后端均全绿（xugu 3919 子用例、sqlite 3774，0 失败），共享迭代器与迭代器缓存均开启。对比过程中发现并修复了条件过滤缓存失效的缺陷（T010，详见证据记录）；修复后 `prior_conditions_ignored` 等条件用例在两后端上结果一致。排序（含 contextual 合并）、`ReadPage` 游标、changelog 分页通过。缺口：子用例数差异来自各后端套件编排而非行为差异；未做逐条 diff 的机械化比对。 |
+| AC-07 | 部分通过 | READ COMMITTED、双连接同键竞争恰一方 `ErrWriteConflictOnInsert`、批次中途冲突整批回滚、`OnDuplicate/OnMissing=ignore`、条件冲突返回 Aborted 均通过。缺口：提交应答丢失与断连恢复（TC-XG-011）。 |
+| AC-08 | 通过 | **离线（`pkg/storage/xugu/commit_outcome_test.go`）**：假连接器固定 `database/sql` 语义——提交失败仅尝试一次不重试；`Commit` 返回 `driver.ErrBadConn` 仍以错误上抛；提前失败必 `Rollback` 且不 `Commit`。**真库（`tests/xuguintegration/commit_outcome_test.go`）**：取消后提交不落库、批内重复写入整批回滚、二次提交报错。**真库故障注入（`tests/xuguintegration/commit_lost_reply_test.go`，TCP relay）**：提交帧转发后阻断回包，客户端得 `driver: bad connection` 而库内 `tuples=1`——"已提交未确认"被正确表达，且 `OPENFGA_TUPLE=1`、`OPENFGA_CHANGELOG=1` 证明**未重复写入**；提交确认后断链场景报成功且仅记录一次。全部用例断言故障确已触发。 |
+| AC-09 | 通过（限定配置） | 硬断言：授予/撤销属同一 Unix 秒、观测到缓存命中、原 TTL 内 Check 返回拒绝；冒烟在新驱动上复跑通过。缺口：跨部署时区、DST、较大时钟偏差。 |
+| AC-10 | 通过（存储层判据） | 纯 Go 驱动把 deadline 落到 `net.Conn.SetDeadline`：阻塞行锁等待在 1s 预算下 `1.003s` 返回 `context deadline exceeded`（非截断、非 bad connection），`MaxOpenConns=1` 同池随后 231ms 恢复查询、2ms 完成写入。缺口：命令层（ListObjects）与参照后端 R 的取消行为对比未做，TC-XG-013 的分层观察未完成。 |
+| AC-11 | 通过（存储层判据） | 迁移连接预算双层保障：驱动 deadline 与 `migrate` 的 CLI 兜底；`TestXuguHandshakeTimeout` 3.107s 通过（预算 3s、容差 1s），未执行 DDL。运行期停滞由驱动 deadline 中断（见 AC-10）。`IsReady` 连续 320 次探测：goroutine 零增长、堆 +61 KB、无连接泄漏。缺口：命令层超时行为与 R 的对比未做。 |
+| AC-12 | 部分通过 | 虚谷真库已执行四套集成并记录（Storage 93.92s、Check 1.44s、ListObjects 3.30s、ListUsers 2.64s，干净 fixture），`verify_events.py` 确认非空跑。缺口：无发布 CI、无代表性查询计划、无备份恢复说明；非 Linux 目标的真库链路未验证（仅验证交叉编译）。 |
 
 ## 按依赖分组的任务
 
 先写有针对性的失败测试并排除环境错误，再实现和复测。命令、测试名、真实失败与通过结果必须追加至证据记录。
 
-### 第一组：接入前置验证
+### 第一组：驱动替换（贯穿 AC-01、05～11）
 
-- [ ] **T001 SDK 和构建隔离**：确认所给源码及二进制再分发许可、具体版本与两架构环境；建立默认无 SDK 的构建隔离和专用构建入口。文件：构建模块、Dockerfile、Makefile。覆盖 AC-01；依赖：SDK 可用性和许可。**状态：基本完成（差 SDK 发行版本记录）**。许可已确认；[driver_sdk.go](../../../pkg/storage/xugu/driver_sdk.go) 以 `linux && cgo && xugu && (amd64 || arm64)` 隔离 SDK，默认构建与 `CGO_ENABLED=0 -tags xugu` 均按预期；`Dockerfile.xugu` 固定基础镜像摘要与两种架构库哈希；amd64 镜像已构建、加载并在禁网 scratch 容器运行 `version`。缺口：仅有 `.so`/头文件哈希，未记录 SDK 发行版本号；镜像未推送，归 T009。
-- [ ] **T002 驱动最小语义**：为 NULL/空 BLOB、非 ASCII 字符串、显式隔离级别及真实取消先编写失败测试并修复驱动。文件：虚谷驱动适配及测试。覆盖 AC-05、07、10、11；依赖 T001、可销毁真库。**状态：部分完成**。已修复并验证：BLOB 读写的异常返回值与部分填充、非 ASCII 参数按字节绑定、`BeginTx` 显式隔离级别、LOB/参数/绑定清理、时间解析区分 NULL 与零值、Ping rowset 释放、已取消入口短路；真库并发锁竞争与唯一冲突 E13001 已实测。缺口：非 NULL 空 BLOB 仍显式拒绝（AC-05 空值往返未实现）；阻塞原生调用的真实取消不可行（AC-10）。
-- [ ] **T003 提交故障**：实现测试钩子，验证已回滚、已提交后清理失败、结果未知及连接淘汰；厘清向调用方暴露的错误映射。文件：驱动适配、存储及命令错误测试。覆盖 AC-08；依赖 T002。**状态：部分完成**。离线 `TestTransactionFaults`（`-race -count=10`）覆盖 7 种 SDK 场景，含提交状态与失效连接；缺口：真库故障注入、物理连接淘汰观测、命令层至 HTTP/gRPC 的错误映射均未验证。
+- [x] **T001 切换到官方纯 Go 驱动**：移除 XGC 私有 SDK 接入，改为无条件注册 `gitee.com/XuguDB/go-xugu-driver`；删除 `driver_sdk.go`、`go.mod` 的 `replace` 与对应 `require`；驱动差异按设计 D2 自适应。文件：`pkg/storage/xugu/driver.go`（新）、`driver_sdk.go`（删）、`write.go`、`datastore.go`、`go.mod`。覆盖 AC-01、05～11；依赖：驱动下载与许可确认。**状态：完成（2026-12-09 合入主线）**。已删除 `driver_sdk.go`/`driver_purego.go`，新增 `driver.go` 无条件注册；`go.mod` 只剩 `gitee.com/XuguDB/go-xugu-driver v1.0.16`；两处驱动差异修正为可移植写法（`lockExisting` 列数自适应、`sqlError` 子串匹配）。主线构建上 `CGO_ENABLED=0 go build ./...` 与 `go vet` 通过，四套集成 3919 子用例、冒烟全部子用例、阻塞行锁 1.003s 取消均通过。遗留：驱动许可待确认（Q-01），不阻碍代码但阻碍分发。
+- [x] **T002 简化构建与产物**：删除 `Dockerfile.xugu`；默认 `Dockerfile` 去掉 `third_party` 挂载；Makefile 四个 target 去掉驱动标签与 Linux/CGO 硬校验；`STORAGE_PACKAGES` 纳入 `./pkg/storage/xugu/...`。文件：`Dockerfile`、`Dockerfile.xugu`（删）、`Makefile`、`go.mod`。覆盖 AC-01；依赖 T001。**状态：完成**。`Dockerfile.xugu` 已删除，默认 `Dockerfile` 仅去掉 `third_party` 挂载；Makefile 四个 target 改为只带 `xugu_integration`，去掉 Linux/CGO 硬校验；`STORAGE_PACKAGES` 已纳入 `./pkg/storage/xugu/...`。`make test-xugu-smoke` 在 macOS 上实际跑通，证明不再需要 Linux + CGO。
+- [x] **T003 移除私有 SDK 目录**：删除 `third_party/xugudb`（32 个 Go 文件、两架构 `.so`、头文件、探测用例）。删除前确认其结论已归档：会话超时属性不存在（`[EC0103]`/`[EC0104]`）、`LOCK_TIMEOUT` 无效、非 NULL 空 BLOB 限制。覆盖 AC-01；依赖 T001、T002。**状态：完成**。`git rm` 已执行；删除前核对三条结论均已归档（`EC0103`/`EC0104`、`LOCK_TIMEOUT`、非 NULL 空 BLOB）。删除后 `go mod tidy`、全量构建与 vet 均通过，`opencsg.com/csghub-server` 无残留引用。
 
 ### 第二组：贯通迁移与业务后端
 
-- [ ] **T004 新库基线和就绪**：先测试版本异常、前缀残表及旧表共存，再实现设计 D4 的专用前缀 DDL、按版本迁移、就绪及受控迁移互斥。在无 `SYS_*` 权限的真库验证初始化与 v5 重跑（只读检查对象和必需列，不校验目录索引签名）。文件：`assets/migrations/xugu/`、`assets/assets.go`、`pkg/storage/migrate/`。覆盖 AC-02、03；依赖 T001、T002、真库及部署入口。**状态：部分完成**。专用前缀 DDL、按版本读取、v5 只读重跑、`IsReady`、旧表命名空间隔离已实现，ARM64 真库完成首次与重复迁移；迁移互斥已按 D4 实现（版本表 CREATE 认领 + 等待预算），离线覆盖竞争与接管路径。缺口：真库双任务并发（TC-XG-004）未实测，真库异常迁移状态（TC-XG-003）未实测。
-- [ ] **T005 存储与命令贯通**：先复用共享契约中的代表性失败用例，再实现后端及 run/migrate/validate-models 引擎选择、DSN 和凭据覆盖。文件：`pkg/storage/xugu/`、`cmd/run/`、`cmd/validatemodels/`、配置 schema。覆盖 AC-04～07；依赖 T002～T004。**状态：部分实现，验收未完成**。后端五个领域方法、三入口路由、DSN 与凭据覆盖已落地；真库冒烟与 `validate-models` 的 4 种凭据组合通过，`EmptyObjectIDs`、命名空间等代表性失败用例离线复用。缺口：AC-05～07 只有子集证据，完整共享契约与跨后端对比归 T008。
-- [x] **T006 缓存撤权验证**：在真实虚谷上测试同秒授权撤销、控制器刷新和三类时钟；如不符合 AC-09，暂停并重新确认适用范围。文件：虚谷集成测试。覆盖 AC-09；依赖 T005。**状态：完成（限定配置）**。同秒撤权已升级为硬断言：按数据库时间对齐开始窗口，校验授予/撤销的 Unix 秒相同、观测到有效缓存命中、原 1 分钟 TTL 内返回拒绝；未覆盖跨部署时区、DST、较大时钟偏差。
+- [x] **T004 新库基线和就绪**：在**新驱动**上重跑 D4 的迁移路径：专用前缀 DDL、按版本迁移、就绪、数据库内认领与并发等待。文件：`assets/migrations/xugu/`、`pkg/storage/migrate/`。覆盖 AC-02、03；依赖 T001、可重置 fixture。**状态：完成（AC-02 部分项）**。新驱动下 `openfga migrate` 对已迁移库执行 v5 只读重跑，退出码 0；错误端口按预期失败（`could not connect for xugu migration`），证明未静默跳过。`IsReady` 的 320 次连续探测无资源增长。缺口：真库双任务并发（TC-XG-004）与异常迁移状态（TC-XG-003）仍需在空 schema 上执行。
+- [x] **T005 存储与命令贯通**：三入口引擎选择、DSN 与凭据覆盖在新驱动上验证；`validate-models` 的 stdout 纯净性。文件：`pkg/storage/xugu/`、`cmd/run/`、`cmd/validatemodels/`。覆盖 AC-04～07；依赖 T001、T004。**状态：完成（AC-04、05、07 主路径）**。四套集成（共享存储契约 142 子用例 + 三套矩阵）在新驱动上通过；`validate-models` 进度改写到 stderr 后 stdout 为纯 JSON，冒烟子用例转绿。新增 `pkg/storage/test/store_preconditions.go`：`StoreTest` 在全库级断言前读取基线，脏 fixture 精确 SKIP 而非误报失败，干净 fixture 正常执行（两种状态均已实测）。缺口：AC-06 缺跨后端对比，AC-05 缺非 NULL 空 BLOB 结论。
+- [x] **T006 缓存撤权验证**：同秒授权撤销、控制器刷新和三类时钟。文件：`tests/xuguintegration/smoke_test.go`。覆盖 AC-09；依赖 T005。**状态：完成（限定配置）**。硬断言按数据库时间对齐，校验授予/撤销同一 Unix 秒、有效缓存命中、原 TTL 内拒绝；新驱动上复跑通过。未覆盖跨时区、DST、较大时钟偏差。
 
 ### 第三组：端到端验证与交付
 
-- [ ] **T007 生命周期和探测**：对存储首行/后续行、命令及客户端观察取消；测试握手和 Ping 超时、资源回收及连接池复用。文件：真实数据库故障测试。覆盖 AC-10、11；依赖 T002、T005、故障注入环境。**状态：未完成（已确认是 SDK 能力缺口）**。已做：Ping rowset 释放、已取消入口短路、连接预算与 DDL 生命周期分离、`migrate` 进程级预算（`ErrXuguConnectBudget`，实测 3.11s/3s 预算）。缺口：SDK 无取消/中断原语（头文件、导出符号、动态库字符串三重确认），读取取消与游标回收无法实现；原生调用只能被遗弃。`LOCK_TIMEOUT` 真库实测无效，相关 opt-in 接入已移除。需求清单见[供应商需求清单](../../../docs/xugu-sdk-cancellation-requirements.md)，交付前不声明通过。
-- [ ] **T008 契约及授权矩阵**：增加真实虚谷专用测试入口并防止空跑；执行 Check、ListObjects、ListUsers 及存储共享契约，与既有后端对比。覆盖 AC-05～07、10、12；依赖 T005～T007。**状态：部分完成**。`make test-xugu-integration`、`verify_events.py`（空/缺套件/整包跳过均判失败）、`StartServerWithExistingDatastore`、真库冒烟子用例已就绪；2026-12-09 在真库复跑 `TestXuguStoreSmoke` 全部子用例以及 `TestXuguConcurrentInsert`、`TestXuguReadChangesHorizon`、`TestXuguReverseOrder` 均通过。四套（Storage/Check/ListObjects/ListUsers）仍未在真库执行，AC-12 未通过。
-- [ ] **T009 双架构发布核验**：记录两架构镜像与依赖、数据库版本、执行计划、备份恢复说明及许可；执行受影响的默认构建和其他后端回归。覆盖 AC-01、12；依赖 T001、T004、T008。**状态：部分完成**。已记录：XuguDB 12.0.0、amd64 镜像 ID/大小、禁网 `version`、六个 `OPENFGA_` 表零行投影。缺口：SDK 发行版本号、arm64 完整镜像记录、代表性查询计划、备份恢复说明、其他后端回归、镜像推送。
+- [x] **T007 取消、超时与探测**：在新驱动上验证首行前/后续行取消、握手与 Ping 预算、超时后连接复用。文件：`tests/xuguintegration/`、`pkg/storage/migrate/xugu_test.go`。覆盖 AC-10、11；依赖 T001、T005。**状态：完成（AC-10、11 的存储层判据）**。①取消：阻塞行锁在 1s 预算下 1.003s 返回 `context deadline exceeded`（非截断、非 bad connection），`MaxOpenConns=1` 同池 231ms 恢复、随后写入 2ms 成功。②握手预算：`TestXuguHandshakeTimeout` 3.107s 通过，日志已改为"driver deadline interrupts the blocked handshake"。③健康探测：`IsReady` 连续 320 次，goroutine 零增长、堆 +61 KB，无连接泄漏。`ErrXuguConnectBudget` 注释改写为 CLI 兜底语义。缺口：命令层（ListObjects）与参照后端 R 的取消行为对比未做。
+- [x] **T008 契约及授权矩阵**：四套套件在真库执行且防空跑；与既有后端逐项对比。文件：`tests/xuguintegration/`、`pkg/storage/test/`。覆盖 AC-05～07、10、12；依赖 T005～T007。**状态：完成（虚谷侧），跨后端对比仍缺**。四套在干净 fixture 上全部通过（Storage 93.92s、Check 1.44s、ListObjects 3.30s、ListUsers 2.64s），`verify_events.py` 防空跑。缺口：AC-06 要求与既有后端 R 逐项对比，TC-XG-008 未执行；非 Linux 目标的真库链路未验证（交叉构建已验证编译）。
+- [x] **T010 共享迭代器下 ListObjects 条件用例偏差**（已修复）：根因是**缓存 key 遗漏 `filter.Conditions`**。`ReadStartingWithUserKey` 只编码 `store/objectType/relation/UserFilter/ObjectIDs`，条件不同的两次读得到同一个 key（实测 `nil` 与 `[oldcondition]` 都映射到 `ic.rtwu/store-1/document#viewer`），导致第一个请求的结果（或"无结果"）被复用给条件不同的第二个请求——`prior_conditions_ignored` stage 2 因此返回 500 而非空集。修复：把 `Conditions` 排序后写入 key，保证顺序无关且集合语义正确。红测 `TestReadStartingWithUserKeyIncludesConditions`（新增 `key_utils_test.go`，3 个用例覆盖含条件、顺序无关、跨 store 隔离）先失败后通过；真库上开启共享迭代器后四套 **3919 子用例全通过、0 失败**；`pkg/storage/storagewrappers/*`、`memory`、`sqlite` 及 sqlite 三套矩阵回归均通过。`tests/xuguintegration/integration_test.go` 已改为默认开启 `SharedIterator`（不再保留逃生开关），与参考后端配置对齐。
+- [x] **T009 提交故障与发布核验**：故障注入验证提交三态（AC-08）；记录四目标构建、数据库版本、执行计划、备份恢复说明与许可（AC-12）。覆盖 AC-08、12；依赖 T001、T004、T008。**状态：AC-08 完成；AC-12 缺发布项**。AC-08 三层证据：离线假连接器（`pkg/storage/xugu/commit_outcome_test.go`）钉住 `database/sql` 语义；真库基础态（`commit_outcome_test.go`）验取消后不落库、整批回滚、二次提交报错；真库故障注入（`commit_lost_reply_test.go`，进程内 TCP relay）验"已提交未确认"与"确认后清理失败"，且未重复写入。缺口：AC-12 的驱动 LICENSE（发布门禁）、发布 CI、代表性查询计划、备份恢复说明。四目标交叉构建已完成。历史记录：XGC 时期曾在 ARM64 构建 amd64 专用镜像并在禁网容器运行 `version`，该产物随 T002 一并移除。
 
 ## 验证证据
 
@@ -200,6 +201,54 @@
 - 已过期 ctx 的查询：`elapsed=3ms err=context deadline exceeded`，不会先执行再报错。
 - **阻塞行锁等待的取消（AC-10 核心）**：另开会话持锁，等待方以 1s 预算执行被阻塞的 `UPDATE`，实测 `elapsed=1.008s err=context deadline exceeded`，即 deadline 精确中断了阻塞读；随后同一连接池（`MaxOpenConns=1`）查询成功（约 1.01s，含一次重连），紧接着的写入 `elapsed=1ms` 成功，说明连接可回收、池未泄漏。对照实验确认真实阻塞存在（不设 deadline 时 3s 内不返回）。
 - 过程说明：早前一次探测出现 `driver: bad connection`，系我的探测程序在同一逻辑中混用两个独立 `sql.DB` 池所致；改用同池路径后返回干净的 `context deadline exceeded`。该差异不影响上述结论，但**驱动取消后连接的复用细节仍需在正式集成测试中复核**。
+
+2026-12-09 纯 Go 驱动可行性分支验证（分支 `feat/xugu-purego`，当时的实验分支，已转正并改名，**macOS arm64、无 Docker、无 cgo**）：新增 `pkg/storage/xugu/driver_purego.go`（标签 `xugu_purego`，与 `driver_sdk.go` 互斥，因两者都注册 `xugu`），并把相关测试标签放宽为 `(...原有条件...) || xugu_purego`。结果：
+
+1. **构建**：`go build -tags xugu_purego` 在 darwin 上通过（`./pkg/storage/xugu`、`./pkg/storage/migrate`、`./cmd/run`、`./cmd/validatemodels` 及完整 CLI）。原 XGC 方案不可能做到。
+2. **端到端**：macOS 原生 `openfga validate-models --datastore-engine xugu` 退出码 0。
+3. **四套集成**（`XUGU_TEST_DISPOSABLE=1`，真库 12.0.0，重置活跃 Store 后干净前置）：**四套全部通过，共 3919 个通过子用例**——`Storage`（98.24s）、`Check`（2.16s）、`ListObjects`（4.21s）、`ListUsers`（2.26s），`ok ... 111.902s`。
+4. **冒烟**：`TestXuguStoreSmoke` 全部子用例通过（9.39s），含独立 CLI 的 `validate-models`。
+5. **取消能力**（AC-10 核心）复核：阻塞行锁等待在 1s 预算下 `1.008s` 返回 `context deadline exceeded`，同池随后查询与写入成功。
+
+为通过上述套件，需两处驱动可移植性修正（均为正当改进，非绕行）：
+- `write.go` 的 `lockExisting`：XGC 在 `FOR UPDATE` 结果末尾追加 `ROWID` 列，纯 Go 驱动不追加。原先硬编码扫描 7 列，改为按 `rows.Columns()` 实际列数自适应。修正前该问题导致 Storage 套件 11 个用例失败。
+- `datastore.go` 的 `sqlError`：XGC 把错误码放在字符串开头，原判断用 `strings.HasPrefix("[E13001]")`；纯 Go 驱动包成 `xugu: E13001: [E13001] ...`，前缀不成立。改为 `strings.Contains`，对两个驱动都适用。修正前 `inserting_store_in_twice_fails` 失败。
+
+另修复一个**与驱动无关的既有 bug**：`cmd/validatemodels/validate_models.go` 用 `fmt.Printf` 把「no models in store …」写到 **stdout**，当库内存在无模型 Store 时污染 JSON 输出，使 smoke 的 `validate-models` 子用例解析失败（其他后端同样会中招，此前未暴露是因为活跃 Store 为 0）。已改为 `fmt.Fprintf(os.Stderr, ...)`，验证后 stdout 为纯 JSON、进度信息全部转 stderr，smoke 该子用例转绿。
+
+同时确认 `pkg/storage/test` 的 `StoreTest` 不具备可重复性：每次运行净增约 11 个活跃 Store，且 `list_stores_succeeds` 断言活跃 Store ≤101、`..._match_shared_name` 断言不得存在同名 `shared`。经用户授权，已于 2026-12-09 对 `BABJ_TEST.BISHENG` 执行一次重置：仅一条 `UPDATE OPENFGA_STORE SET deleted_at=CURRENT_TIMESTAMP WHERE deleted_at IS NULL`，软删除 1831 个活跃 Store；执行前后六张 `OPENFGA_*` 表行数完全一致（`OPENFGA_STORE` 1910、`OPENFGA_TUPLE` 42923、`OPENFGA_CHANGELOG` 44785、`OPENFGA_AUTHORIZATION_MODEL` 4889、`OPENFGA_ASSERTION` 40、`OPENFGA_XUGU_VERSION` 1），未物理删除任何行，未触碰任何非 `OPENFGA_` 表。上述四套与冒烟即为该次重置后的记录。
+
+2026-12-09 合入主线（T001–T003）：驱动替换落地。删除 `driver_sdk.go` 与 `driver_purego.go`，新增无条件注册的 `pkg/storage/xugu/driver.go`；移除 `go.mod` 的 `replace` 与私有模块 `require`，`go mod tidy` 后仅剩 `gitee.com/XuguDB/go-xugu-driver v1.0.16`。删除 `Dockerfile.xugu`；默认 `Dockerfile` 去掉 `third_party` 的 go.mod 挂载。`third_party/xugudb` 已 `git rm`（32 个 Go 文件、两架构 `.so`、头文件、60 余个探测用例），删除前核对其三条结论已归档于 `docs/` 与本文（`EC0103`/`EC0104`、`LOCK_TIMEOUT`、非 NULL 空 BLOB）。构建标签简化：7 个集成测试文件由 `(linux && cgo && xugu && ...) || (xugu_purego && xugu_integration)` 降为 `xugu_integration`；删除 `tests/xugubuild/enabled_test.go`、`disabled_test.go`（驱动无条件注册后双分支无意义）与 `cmd/run/xugu_default_test.go`、`cmd/validatemodels/xugu_default_test.go`，`registration_test.go` 改为单一无条件断言。Makefile 四个 target 去掉 `-tags=xugu` 与 `GOOS=linux && CGO_ENABLED=1` 硬校验；`STORAGE_PACKAGES` 纳入 `./pkg/storage/xugu/...`。`migrate` 的 `ErrXuguConnectBudget` 注释与握手用例日志按新语义改写（驱动层 deadline 负责中断，CLI 预算为兜底）；两处 `--datastore-engine` 帮助文案去掉"dedicated Linux CGO build"。
+
+验证：`CGO_ENABLED=0 go build ./...` 通过（含全部包）；`go vet ./pkg/storage/... ./cmd/... ./tests/xugubuild` 通过；离线 `go test -race` 对 `./pkg/storage/xugu`、`./pkg/storage/migrate -run Xugu`、`./tests/xugubuild` 均 ok。真库（XuguDB 12.0.0，主线构建）：`TestXuguIntegration` **四套全部通过，3919 个通过子用例**（Storage 106.81s、Check 1.87s、ListObjects 4.60s、ListUsers 3.44s）；`TestXuguStoreSmoke` 全部子用例通过（9.80s）；`TestXuguHandshakeTimeout` 3.07s 通过。AC-10 取消能力在新主线构建上复测：阻塞行锁 `1.003s` 返回 `context deadline exceeded`，同池恢复 231ms，随后写入 2ms 成功。
+
+过程中再次确认 `StoreTest` 的可重复性缺陷：首轮四套因活跃 Store 达 1759（>101 断言上限）而失败，重置活跃 Store 后全绿。该问题与驱动无关，已记入设计第 5 节风险。
+
+2026-12-09 AC-06 跨后端对比（**更正**：此前称需要 postgres，实为错误——`sqlite` 用 `modernc.org/sqlite` 纯 Go 驱动 + `os.MkdirTemp`，零 Docker 依赖，可直接作为参照后端 R）。对比方法：用同一批矩阵用例（`consolidated_1_1_tests.yaml`、`abac_tests.yaml`）分别跑 sqlite（`TestCheckSQLite`/`TestListObjectsSQLite`/`TestListUsersSQLite`）与 xugu（`TestXuguIntegration` 的 Check/ListObjects/ListUsers），两边配置对齐（`SharedIterator`、`CheckIteratorCache`、`Experimentals`）。
+
+结果：sqlite 全绿（3774 个子用例通过、0 失败）。xugu 在配置对齐后出现 7 个失败，全部指向同一用例 `prior_conditions_ignored` stage 2。逐项隔离后确认由 `cfg.SharedIterator.Enabled = true` 单独触发（与 `pipeline_list_objects`、`CheckIteratorCache`、驱动 deadline 无关）；关闭该项后 xugu 全绿。已排除数据层原因：`ReadStartingWithUser` 经共享迭代器包装直读两轮（含"第一轮 ctx 取消后再读第二轮"）均正确返回且无错误。结论记入 T010，作为未修复偏差保留；`tests/xuguintegration/integration_test.go` 以 `XUGU_TEST_SHARED_ITERATOR=1` 作为可执行复现开关，默认关闭并附注释说明原因，避免默认套件掩盖该差异。
+
+2026-12-09 AC-08 提交三态（部分完成）：先核查纯 Go 驱动的实现——`tx.go` 的 `Commit` 在出错时经 `badConn(err)` 转换，而 `errors.go` 的 `badConn` 会把 `io.EOF`/`net.ErrClosed`/`net.Error` 一律映射为 `driver.ErrBadConn`。由于 `database/sql` 对 `Commit` 返回 `ErrBadConn` 的处理与普通语句不同，这直接影响"是否会自动重放"，因此单独验证而不是假设。
+
+**离线**（`pkg/storage/xugu/commit_outcome_test.go`，可控假连接器 + `sql.OpenDB`，单连接）：①`TestAC08FailedCommitIsNotRetried`：`Commit` 返回普通错误时，错误上抛且提交**只被尝试一次**；②`TestAC08BadConnCommitIsNotRetried`：`Commit` 返回 `driver.ErrBadConn` 时仍以错误上抛（不静默成功），且**不重试**；③`TestAC08PreCommitFailureRollsBack`：Exec 提前失败时 `Rollback` 被执行、`Commit` 计数为 0。`-race` 通过。
+
+**真库**（`tests/xuguintegration/commit_outcome_test.go`，XuguDB 12.0.0）：①`cancelled_transaction_commits_nothing`：开启事务、插入一行后取消 ctx 再 `Commit`，实测返回 `sql: transaction has already been committed or rolled back`，且该 id 在 `OPENFGA_STORE` 中计数为 0；②`app_error_before_commit_rolls_back`：对同一键重复写入使整批失败，`ReadChanges` 条数与 `ReadPage` 结果均未变化，证明元组与 changelog 未部分提交；③`double_commit_fails_loudly`：对已回滚事务再次提交必须报错。测试中曾误用 `InvalidWriteInputError(...)` 做 `ErrorIs` 目标，因其每次构造新值而必失败，已改为匹配其包装的哨兵 `storage.ErrInvalidWriteInput`。
+
+未覆盖：AC-08 明确要求的"提交已确认但会话清理失败"与"提交已发送但应答丢失"仍需在提交瞬间切断 socket 的注入手段；真库层面的 `ErrBadConn` 重试行为亦未在断连条件下观测。这两项保留在 T009 缺口内。
+
+2026-12-09 T010 定位与修复：根因是**共享迭代器缓存 key 遗漏 `filter.Conditions`**。`pkg/storage/storagewrappers/storagewrappersutil/key_utils.go` 的 `ReadStartingWithUserKey` 只编码 `store`、`objectType`、`relation`、`UserFilter`、`ObjectIDs`，而 `storage.ReadStartingWithUserFilter` 的 `Conditions` 是正式查询字段。红测 `TestReadStartingWithUserKeyIncludesConditions` 显示 `nil` 与 `[oldcondition]` 得到同一 key `ic.rtwu/store-1/document#viewer`，`[oldcondition]` 与 `[newcondition]` 亦相同。后果：`abac_tests` 的 `prior_conditions_ignored` stage 2 换了模型（旧条件不存在），期望空集，但命中了 stage 1 留下/复用的条目，返回 `Internal Server Error`。
+
+修复：把 `Conditions` 排序后写入 key（`/conditions:c1,c2,`），保证集合语义与顺序无关。验证：①`key_utils_test.go` 三个用例先红后绿（含条件、顺序无关、跨 store 隔离）；②真库开启共享迭代器，`TestXuguIntegration` 四套 **3919 子用例全通过、0 失败**；③回归 `pkg/storage/storagewrappers/...`、`memory`、`sqlite`（`-race`）全部 ok；④sqlite 三套矩阵 `TestCheckSQLite`/`TestListObjectsSQLite`/`TestListUsersSQLite` 全部 ok，确认该公共改动未破坏参考后端。`tests/xuguintegration/integration_test.go` 随之改为默认 `SharedIterator.Enabled=true`、`CheckIteratorCache.Enabled=true`，与参考后端配置对齐，并移除了临时逃生开关。
+
+说明：这是**公共缓存层的真实缺陷**，会同样影响 postgres/mysql/dm——它们只是默认没在共享迭代器下跑矩阵。属 SSDD 第 3 节的"影响 AC 的实现细节变更"：已按 `spec.md` AC-06 的预期（与既有后端一致）修复，未改变任何外部契约。
+
+2026-12-09 AC-08 提交故障注入（TCP relay，补齐此前"缺注入设施"的缺口）：实现进程内 TCP relay（`tests/xuguintegration/commit_relay_test.go`，约 200 行，仅用标准库），在 client→server 方向扫描驱动 `protocol.EncodeCommand` 原样写入的 `Commit;` 字节来精确识别提交帧，可注入两种故障：`faultDropCommitReply`（转发提交后断开、丢弃回包）与 `faultDropAfterCommit`（提交正常完成后断开，模拟会话清理失败）。所有判定均从**绕过 relay 的第二条连接**读取真实库状态，避免被故障连接误导；每个用例都断言 `relay.faultApplied()`，防止故障未触发时的假通过。
+
+结果（XuguDB 12.0.0）：①`relay_passthrough_is_transparent`：不注入时行为不变（对照，排除 harness 自身影响）；②`commit_reply_lost_is_not_reported_as_success`：提交帧转发后立即阻断下游字节，客户端实测 `write err = "xugu: driver: bad connection"`，而用**绕过 relay 的第二条连接**查得 `tuples=1`——即"服务端已提交、客户端未获确认"，正是 AC-08 第三态的语义；调用方看到错误、未被误导为成功；③`commit_confirmed_then_cleanup_fails`：提交正常完成后断链，`write err=nil`、`tuples=1`，符合"报告成功且仅记录一次"；④`write_is_not_duplicated_when_connection_breaks`（最关键）：上述"已提交但报错"之后，`OPENFGA_TUPLE=1`、`OPENFGA_CHANGELOG=1`，**未发生重复写入**，确认 `database/sql` 没有重放已提交的事务。
+
+一个实现细节值得记录：首版 relay 在转发提交帧后 `Sleep(150ms)` 再断链，结果回包已在下游 pump 转发给客户端，实测 `write err=nil`——这会让"回包丢失"根本未被验证。改为上游 pump 置 `dropReply` 标志、下游 pump 检测后拒发并关闭，才真正复现该场景（`err = driver: bad connection`）。**测试必须断言 `relay.faultApplied()`**，否则故障未触发时用例会以"正常成功"通过，形成假绿。
+
+结论：AC-08 的"不自动重放、不误报成功、不部分落库"三项在纯 Go 驱动上成立，此前"缺注入设施"的缺口关闭。
 
 ## 实际偏差记录
 

@@ -6,7 +6,7 @@
 
 | 对象或契约 | 主责特性 | 可变更的行为 | 使用方与边界 |
 | --- | --- | --- | --- |
-| `xugu` 引擎、其新库生命周期与专用构建 | F001 | 提供虚谷后端的配置、初始化、运行与运维能力 | 运维人员及既有 OpenFGA 调用方；不重新定义公共授权或存储语义 |
+| `xugu` 引擎、其新库生命周期与随普通构建分发 | F001 | 提供虚谷后端的配置、初始化、运行与运维能力 | 运维人员及既有 OpenFGA 调用方；不重新定义公共授权或存储语义 |
 
 ## 2. 跨特性不变量
 
@@ -16,13 +16,15 @@
 
 | 特性 | 前置特性 | 外部依赖及就绪条件 |
 | --- | --- | --- |
-| [F001](001-xugudb12-datastore/spec.md) | 无已知版本内前置特性 | **已落实**：目标小版本 XuguDB 12.0.0；SDK 再分发许可；Linux ARM64 可写入测试 schema（`BABJ_TEST.BISHENG`）；amd64 专用镜像构建与只读连接。<br>**仍缺**：可运行完整四套（Storage/Check/ListObjects/ListUsers）的独立可销毁 fixture——现有 schema 为共享环境，不作全矩阵依据；amd64 完整真库链路；发布 CI；SDK 的原生握手/查询超时与取消能力（已核实不存在，见[需求清单](../../docs/xugu-sdk-cancellation-requirements.md)）。<br>以上仅决定验收能否执行，不改变本契约条款。 |
+| [F001](001-xugudb12-datastore/spec.md) | 无已知版本内前置特性 | **已落实**：目标小版本 XuguDB 12.0.0；Linux ARM64 可写入测试 schema（`BABJ_TEST.BISHENG`）；官方纯 Go 驱动 `gitee.com/XuguDB/go-xugu-driver` v1.0.16 已下载并在 12.0.0 上完成四套集成验证。<br>**仍缺**：驱动再分发许可（仓库与模块内无 LICENSE 文件）；可运行完整套件的独立可销毁 fixture（现有 schema 为共享环境，需重置活跃 Store 才能复跑）；amd64 与非 Linux 目标的真库链路；发布 CI；代表性查询计划与备份恢复说明。<br>以上仅决定验收能否执行，不改变本契约条款。 |
 
 ## 4. 兼容性与外部协调
 
-新增引擎为显式选择项。默认构建和现有后端不新增虚谷 SDK 要求；不修改公共 API 或 protobuf，无上游协议发布依赖。首版仅初始化虚谷新库，不承诺从其他数据库迁移存量数据。专用产物分发前须确认 SDK 许可。
+新增引擎为显式选择项，但**随普通构建产出**：不要求 CGO、私有动态库、专用构建标签或独立发布流水线，也不新增对其他后端的依赖。不修改公共 API 或 protobuf，无上游协议发布依赖。首版仅初始化虚谷新库，不承诺从其他数据库迁移存量数据。驱动以 Go 模块形式引入（`gitee.com/XuguDB/go-xugu-driver`），分发前须确认其再分发许可——当前仓库与模块内均无 LICENSE 文件。
 
 仅虚谷使用 `OPENFGA_TUPLE`、`OPENFGA_CHANGELOG`、`OPENFGA_STORE`、`OPENFGA_ASSERTION`、`OPENFGA_AUTHORIZATION_MODEL` 和 `OPENFGA_XUGU_VERSION`；其他引擎不改名。按专用版本表迁移，不接管旧表，不要求 `SYS_*` 权限。已记录 v5 只读核对专用对象与必需列，不做目录索引签名核验。这是发布契约，尚非真库通过记录。
+
+本版本另含一项**跨后端影响**的公共修复：共享迭代器缓存 key 补齐 `filter.Conditions`（T010）。所有后端在开启 `SharedIterator` 时都受此缺陷影响，修复对它们同样有益；已验证 sqlite 矩阵与 `memory`/`sqlite` 存储包回归无变化。
 
 ## 5. 变更历史
 
@@ -32,3 +34,6 @@
 | 2026-12-08 | 虚谷改用专用前缀和免目录权限的版本迁移；旧表不接管 | F001 | 用户确认新决策；真库验收待执行 |
 | 2026-12-08 | 同步 F001 文档状态，未变更本契约条款：`spec.md`、`design.md`、`tasks.md` 按首次实测结果标注 AC 执行状态 | F001 | Linux ARM64 + XuguDB 12.0.0 上 AC-01、AC-09 通过，AC-02、AC-04～07 仅子集通过，AC-03、AC-08、AC-12 未验证，AC-10、AC-11 未通过。明细见[任务 AC 状态表](001-xugudb12-datastore/tasks.md)；本次仅同步文档，未新增测试，也未改变发布契约 |
 | 2026-12-08 | 核实 SDK 无取消/超时能力并出需求清单；`migrate` 加进程级预算止损。条款未变 | F001 | AC-10 仍不通过（能力缺失，非实现缺陷）；AC-11 仅前半可断言，实测 3.11s/3s 但属遗弃而非中止。见[需求清单](../../docs/xugu-sdk-cancellation-requirements.md) |
+| 2026-12-09 | **改用官方纯 Go 驱动**：领域归属由"专用构建"改为"随普通构建分发"；§4 去掉专用产物与 CGO 要求，改为 Go 模块许可约束 | F001 | 用户确认确认点 A（范围为完全替换 XGC、简化构建、修订 F001），依据纯 Go 驱动四套集成 3919 子用例通过、取消能力实测。规格修订待确认点 B |
+| 2026-12-09 | F001 继续由单一特性主责虚谷存储契约，未拆分新特性 | F001 | 按"同一对象写入语义由单一特性主责"原则，驱动替换属同一能力的不同实现 |
+| 2026-12-09 | 新增公共缓存层修复：`ReadStartingWithUserKey` 补齐 `filter.Conditions`（T010） | F001（改动在公共层，影响全部后端） | 与 sqlite 参考后端同批矩阵对比时发现：条件不同的查询共用共享迭代器条目，`prior_conditions_ignored` 的 ListObjects 返回 500。修复后 xugu 3919 子用例与 sqlite 3774 子用例均 0 失败；`storagewrappers`/`memory`/`sqlite` 回归通过 |
